@@ -1,0 +1,23 @@
+# Apply Osmium's systemd presets that are due: rules Osmium has never
+# applied on this machine (new lines in an Osmium preset file), and rules
+# for unit files this transaction installed. Rules already applied are not
+# applied again, so a unit the administrator disabled stays disabled.
+# "osmium presets apply" reads the matched paths on stdin.
+[Trigger]
+Type = Path
+Operation = Install
+Target = usr/lib/systemd/system/*
+Target = usr/lib/systemd/user/*
+
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/systemd/system-preset/*osmium*.preset
+Target = usr/lib/systemd/user-preset/*osmium*.preset
+
+[Action]
+Description = Applying Osmium's systemd presets...
+When = PostTransaction
+Exec = /usr/bin/osmium presets apply
+NeedsTargets

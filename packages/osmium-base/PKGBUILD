@@ -39,7 +39,7 @@ build() {
 check() {
   cd osmium/installer
   export GOPATH="$srcdir/gopath" GOFLAGS='-trimpath -mod=readonly -modcacherw'
-  go test ./internal/migrate ./internal/plan
+  go test ./internal/migrate ./internal/plan ./internal/presets
 }
 
 package() {
