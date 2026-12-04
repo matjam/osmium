@@ -5,7 +5,7 @@ pkgver=0
 pkgrel=1
 pkgdesc='Osmium base system: the package set and the configuration every Osmium machine shares'
 arch=(x86_64)
-license=('LicenseRef-Osmium')
+license=('GPL-3.0-or-later')
 options=(!debug)
 depends=(
   base linux linux-firmware amd-ucode intel-ucode

@@ -260,3 +260,14 @@ to PCR 7 (BitLocker); the TUI never asks it. `confirm_erase` must repeat
 the live ISO unless given `--i-know-what-im-doing`, and then only against a
 loop device. It refuses any disk with mounted or open partitions.
 `--dry-run --answers file.json` validates the file and prints the plan.
+
+## License
+
+Osmium is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [LICENSE](LICENSE).
+
+The ISO profile under `iso/` is derived from archiso's `releng` profile, which
+is also GPL-3.0-or-later. Installed packages come from Arch Linux and keep
+their own licenses.
