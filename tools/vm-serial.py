@@ -471,6 +471,9 @@ def check_desktop(s, sudo, q, shots, user, password):
                 out.split()[:6] == ["active"] * 4 + ["enabled"] * 2 and "graphical.target" in out, out)
     rc, out = s.run("grep -E 'pam_gnome_keyring' /etc/pam.d/greetd /etc/pam.d/passwd; grep '^hosts:' /etc/nsswitch.conf")
     ok &= check("PAM and nsswitch migrations applied", out.count("pam_gnome_keyring") == 3 and "mdns_minimal" in out, out)
+    rc, out = s.run("echo \"installed: $(pacman -Qq | wc -l) packages, $(du -sh --exclude=/home /usr /etc /var 2>/dev/null | awk '{print $1}' | paste -sd+) (usr+etc+var), "
+                    "$(LC_ALL=C pacman -Qi | awk '/^Installed Size/ {s+=$4*($5==\"KiB\"?1/1024:($5==\"GiB\"?1024:1))} END {printf \"%.0f MiB\", s}') by pacman\"")
+    print(out.strip().splitlines()[-1] if out.strip() else out)
     rc, out = s.run("cat /var/lib/osmium/presets")
     ok &= check("the preset hook recorded Osmium's rules", "system enable greetd.service" in out and "user enable dms.service" in out, out)
     rc, out = s.run(f"ls -la ~/.config/hypr ~/.config/hypr/osmium/ && readlink ~/.config/hypr/osmium")
