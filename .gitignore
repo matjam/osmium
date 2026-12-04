@@ -1,0 +1,5 @@
+out/
+work/
+*.iso
+*.qcow2
+/installer/osmium-install
