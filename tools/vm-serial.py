@@ -491,13 +491,19 @@ def check_desktop(s, sudo, q, shots, user, password):
     # window opens). If a trial run shows that, apps started from now on
     # render OpenGL in software; Hyprland and DMS keep the GPU. Real
     # hardware needs none of this.
-    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 10 ghostty 2>&1 | grep -c BadMatch", 60)
+    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 40 ghostty 2>&1 | grep -c BadMatch", 90)
     if re.search(r"^[1-9]", out.strip().splitlines()[-1] if out.strip() else "0"):
         print("virgl offers no OpenGL 4.3 here: apps render in software")
         s.run(f"{env} systemctl --user set-environment LIBGL_ALWAYS_SOFTWARE=1; "
               f"{env} dbus-update-activation-environment --systemd LIBGL_ALWAYS_SOFTWARE=1")
-    press("meta_l-ret", "terminal")
-    rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+    q.keys("meta_l-ret")
+    for _ in range(20):  # the first start builds font caches
+        time.sleep(3)
+        rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+        if "com.mitchellh.ghostty" in out:
+            break
+    time.sleep(3)
+    shot(q, shots, "terminal")
     ok &= check("Super+Return opens Ghostty", "com.mitchellh.ghostty" in out, out)
     press("meta_l-e", "nautilus", 15)
     rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")

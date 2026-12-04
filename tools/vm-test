@@ -121,7 +121,7 @@ start_swtpm() {
         --ctrl type=unixio,path="$d/swtpm.sock" --terminate \
         --log file="$d/swtpm.log" &
     pids+=($!)
-    for _ in $(seq 50); do [[ -S $d/swtpm.sock ]] && return; sleep 0.1; done
+    for _ in $(seq 300); do [[ -S $d/swtpm.sock ]] && return; sleep 0.1; done
     die "swtpm did not start"
 }
 
