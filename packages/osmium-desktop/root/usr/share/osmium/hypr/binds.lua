@@ -72,12 +72,27 @@ hl.bind("SUPER + SHIFT + equal", hl.dsp.window.resize({ x = 0, y = 100, relative
 hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true, description = "Move window" })
 hl.bind("SUPER + mouse:273", hl.dsp.window.resize(), { mouse = true, description = "Resize window" })
 
--- Workspaces
-for i = 1, 9 do
-	hl.bind("SUPER + " .. i, hl.dsp.focus({ workspace = tostring(i) }), { description = "Workspace " .. i })
-	hl.bind("SUPER + SHIFT + " .. i, hl.dsp.window.move({ workspace = tostring(i) }), { description = "Move window to workspace " .. i })
-end
+-- Workspaces. Written out, not in a loop: DMS's cheat sheet reads this
+-- file's text, so a description must be a plain string.
+hl.bind("SUPER + 1", hl.dsp.focus({ workspace = "1" }), { description = "Workspace 1" })
+hl.bind("SUPER + 2", hl.dsp.focus({ workspace = "2" }), { description = "Workspace 2" })
+hl.bind("SUPER + 3", hl.dsp.focus({ workspace = "3" }), { description = "Workspace 3" })
+hl.bind("SUPER + 4", hl.dsp.focus({ workspace = "4" }), { description = "Workspace 4" })
+hl.bind("SUPER + 5", hl.dsp.focus({ workspace = "5" }), { description = "Workspace 5" })
+hl.bind("SUPER + 6", hl.dsp.focus({ workspace = "6" }), { description = "Workspace 6" })
+hl.bind("SUPER + 7", hl.dsp.focus({ workspace = "7" }), { description = "Workspace 7" })
+hl.bind("SUPER + 8", hl.dsp.focus({ workspace = "8" }), { description = "Workspace 8" })
+hl.bind("SUPER + 9", hl.dsp.focus({ workspace = "9" }), { description = "Workspace 9" })
 hl.bind("SUPER + 0", hl.dsp.focus({ workspace = "10" }), { description = "Workspace 10" })
+hl.bind("SUPER + SHIFT + 1", hl.dsp.window.move({ workspace = "1" }), { description = "Move window to workspace 1" })
+hl.bind("SUPER + SHIFT + 2", hl.dsp.window.move({ workspace = "2" }), { description = "Move window to workspace 2" })
+hl.bind("SUPER + SHIFT + 3", hl.dsp.window.move({ workspace = "3" }), { description = "Move window to workspace 3" })
+hl.bind("SUPER + SHIFT + 4", hl.dsp.window.move({ workspace = "4" }), { description = "Move window to workspace 4" })
+hl.bind("SUPER + SHIFT + 5", hl.dsp.window.move({ workspace = "5" }), { description = "Move window to workspace 5" })
+hl.bind("SUPER + SHIFT + 6", hl.dsp.window.move({ workspace = "6" }), { description = "Move window to workspace 6" })
+hl.bind("SUPER + SHIFT + 7", hl.dsp.window.move({ workspace = "7" }), { description = "Move window to workspace 7" })
+hl.bind("SUPER + SHIFT + 8", hl.dsp.window.move({ workspace = "8" }), { description = "Move window to workspace 8" })
+hl.bind("SUPER + SHIFT + 9", hl.dsp.window.move({ workspace = "9" }), { description = "Move window to workspace 9" })
 hl.bind("SUPER + SHIFT + 0", hl.dsp.window.move({ workspace = "10" }), { description = "Move window to workspace 10" })
 hl.bind("SUPER + bracketright", hl.dsp.focus({ workspace = "e+1" }), { description = "Next workspace" })
 hl.bind("SUPER + bracketleft", hl.dsp.focus({ workspace = "e-1" }), { description = "Previous workspace" })

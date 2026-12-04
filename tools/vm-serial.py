@@ -483,11 +483,18 @@ def check_desktop(s, sudo, q, shots, user, password):
         time.sleep(wait)
         return shot(q, shots, name)
     shot(q, shots, "desktop")
+    # Ghostty needs OpenGL 4.3, which virgl does not offer on every host
+    # (not over NVIDIA's driver: the context fails with BadMatch and no
+    # window opens). If a trial run shows that, apps started from now on
+    # render OpenGL in software; Hyprland and DMS keep the GPU. Real
+    # hardware needs none of this.
+    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 10 ghostty 2>&1 | grep -c BadMatch", 60)
+    if re.search(r"^[1-9]", out.strip().splitlines()[-1] if out.strip() else "0"):
+        print("virgl offers no OpenGL 4.3 here: apps render in software")
+        s.run(f"{env} systemctl --user set-environment LIBGL_ALWAYS_SOFTWARE=1; "
+              f"{env} dbus-update-activation-environment --systemd LIBGL_ALWAYS_SOFTWARE=1")
     press("meta_l-ret", "terminal")
     rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
-    if "com.mitchellh.ghostty" not in out:
-        # Say why: run it by hand in the session and show what it prints.
-        print(s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 15 ghostty 2>&1 | tail -n 30", 60)[1])
     ok &= check("Super+Return opens Ghostty", "com.mitchellh.ghostty" in out, out)
     press("meta_l-e", "nautilus", 15)
     rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")

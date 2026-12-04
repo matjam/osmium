@@ -160,7 +160,7 @@ gfx=()
 desktop_gfx() {
     local render="${OSMIUM_RENDER_NODE:-$(ls /dev/dri/renderD* 2>/dev/null | head -n1)}"
     [[ -n $render ]] || die "--desktop needs a host render node (/dev/dri/renderD*) for virgl"
-    gfx=(-device virtio-vga-gl,xres=1920,yres=1080 -display egl-headless,rendernode="$render"
+    gfx=(-device virtio-vga-gl,xres=1920,yres=1080 -display egl-headless,rendernode="$render",gl=core
          -qmp unix:"$vm/qmp.sock",server=on,wait=off -vnc unix:"$vm/vnc.sock")
 }
 
