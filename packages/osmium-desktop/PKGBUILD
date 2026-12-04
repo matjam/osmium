@@ -6,6 +6,7 @@ pkgrel=1
 pkgdesc='Osmium desktop: Hyprland with DankMaterialShell, its greeter, and Osmium configuration'
 arch=(any)
 license=('LicenseRef-Osmium')
+options=(!debug)
 depends=(
   osmium-base
 

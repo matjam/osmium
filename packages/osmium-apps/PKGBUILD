@@ -6,6 +6,7 @@ pkgrel=1
 pkgdesc='Osmium applications: terminal, browser, files, viewers, utilities, printing, Flatpak, firmware updates'
 arch=(any)
 license=('LicenseRef-Osmium')
+options=(!debug)
 depends=(
   osmium-desktop
 
