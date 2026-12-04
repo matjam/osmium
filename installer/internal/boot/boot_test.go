@@ -304,6 +304,19 @@ func TestUpdateFailsWithoutTouchingLimine(t *testing.T) {
 	}
 }
 
+func TestSbctlInstalled(t *testing.T) {
+	tool := newTestTool(t, &fakeRunner{}, false)
+	if ok, err := tool.sbctlInstalled(context.Background()); ok || err != nil {
+		t.Errorf("no keys: %v, %v", ok, err)
+	}
+	key := filepath.Join(tool.Root, "var/lib/sbctl/keys/db/db.key")
+	os.MkdirAll(filepath.Dir(key), 0o700)
+	os.WriteFile(key, []byte("key"), 0o600)
+	if ok, err := tool.sbctlInstalled(context.Background()); !ok || err != nil {
+		t.Errorf("keys: %v, %v", ok, err)
+	}
+}
+
 func TestSetupCreatesKeysOnce(t *testing.T) {
 	for _, keys := range []bool{false, true} {
 		fr := &fakeRunner{}

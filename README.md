@@ -25,6 +25,7 @@ Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`
     tools/vm-test              # TPM2 path: encrypted root
     tools/vm-test --no-tpm     # no TPM: plain root
     tools/vm-test --secureboot # Secure Boot firmware in Setup Mode, plus TPM2
+    tools/vm-test --secureboot-later  # same firmware; enrol later with osmium-secureboot-enroll
     tools/vm-test --prompt-user  # answer homed-firstboot's prompts on the console instead of a credential
     tools/vm-test --skip-build # reuse the newest ISO in out/
     OSMIUM_TEST_INSTALLER=1 tools/vm-test --skip-build  # run a fresh installer build, not the ISO's
@@ -47,7 +48,12 @@ and TPM state, it tampers with the initramfs, the kernel and limine.conf in
 turn and checks Limine refuses each; a screenshot of each refusal is kept as
 `work/vm/secureboot/tamper-*/screen.ppm`.
 
-Logs and the recovery key are in `work/vm/<tpm|notpm|secureboot>/`.
+`--secureboot-later` installs on the same firmware with
+`skip_secure_boot_enroll` set, runs `osmium-secureboot-enroll` on the first
+boot, and checks the second boot comes up with Secure Boot on and reseals
+the TPM2 slot, and a third boot unlocks with the resealed slot.
+
+Logs and the recovery key are in `work/vm/<mode>/`.
 
 ## Secure Boot
 
@@ -118,7 +124,10 @@ server when one fails or is out of sync.
       "kernel_cmdline_extra": ""
     }
 
-`confirm_erase` must repeat `disk`. The installer refuses to run anywhere but
+`skip_secure_boot_enroll` (optional, default false) leaves firmware keys
+alone even in Setup Mode, for machines where another OS seals its disk key
+to PCR 7 (BitLocker); the TUI never asks it. `confirm_erase` must repeat
+`disk`. The installer refuses to run anywhere but
 the live ISO unless given `--i-know-what-im-doing`, and then only against a
 loop device. It refuses any disk with mounted or open partitions.
 `--dry-run --answers file.json` validates the file and prints the plan.

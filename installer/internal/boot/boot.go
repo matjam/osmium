@@ -3,7 +3,6 @@ package boot
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -156,19 +155,27 @@ func (t *Tool) Update(ctx context.Context) error {
 	return nil
 }
 
+// sbctlKeyFiles are where sbctl keeps its db signing key: its current
+// default and the location older versions used. Checking the files, not
+// "sbctl status", keeps this working on firmware without Secure Boot
+// variables, where "sbctl status" fails.
+var sbctlKeyFiles = []string{
+	"var/lib/sbctl/keys/db/db.key",
+	"usr/share/secureboot/keys/db/db.key",
+}
+
 // sbctlInstalled reports whether sbctl has created its keys.
-func (t *Tool) sbctlInstalled(ctx context.Context) (bool, error) {
-	out, err := t.run.Output(ctx, "sbctl", "status", "--json")
-	if err != nil {
-		return false, fmt.Errorf("sbctl status: %w", err)
+func (t *Tool) sbctlInstalled(context.Context) (bool, error) {
+	for _, f := range sbctlKeyFiles {
+		_, err := os.Stat(t.path(f))
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("look for sbctl keys: %w", err)
+		}
 	}
-	var st struct {
-		Installed bool `json:"installed"`
-	}
-	if err := json.Unmarshal(out, &st); err != nil {
-		return false, fmt.Errorf("parse sbctl status: %w", err)
-	}
-	return st.Installed, nil
+	return false, nil
 }
 
 // Setup creates the machine's Secure Boot keys (once) and installs the
