@@ -13,8 +13,15 @@ if grep -qsx osmium-test /sys/bus/virtio/drivers/9pnet_virtio/*/mount_tag; then
     mount -t 9p -o trans=virtio,version=9p2000.L osmium-test "$share" || echo "osmium-autoinstall: cannot mount 9p share" >&2
 fi
 
+installer=osmium-install
+# Development shortcut: the harness may ship a newer installer build.
+if [[ -x $share/osmium-install ]]; then
+    installer=$share/osmium-install
+    echo "OSMIUM-AUTOINSTALL: using installer from the test share"
+fi
+
 echo "OSMIUM-AUTOINSTALL: starting"
-osmium-install --answers "$answers" --log "$share/install.log"
+"$installer" --answers "$answers" --log "$share/install.log"
 rc=$?
 echo "$rc" > "$share/result"
 sync

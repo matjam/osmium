@@ -219,8 +219,8 @@ def main():
     rc, out = s.run("systemctl is-enabled systemd-homed.service systemd-homed-firstboot.service NetworkManager.service")
     ok &= check("homed, homed-firstboot and NetworkManager enabled", rc == 0, out)
     rc, out = s.run("systemctl --failed --no-legend --plain | tee /dev/stderr | wc -l")
-    count = re.findall(r"^(\d+)\s*$", out, re.M)
-    ok &= check("no failed units", count[-1:] == ["0"], out)
+    count = re.search(r"(\d+)\s*$", out)
+    ok &= check("no failed units", count is not None and count.group(1) == "0", out)
 
     s.line(f"echo '{args.password}' | sudo -S -p '' systemctl poweroff")
     try:
