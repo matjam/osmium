@@ -173,12 +173,6 @@ timeout: 3
     path: boot():/vmlinuz-linux
     cmdline: root=/dev/mapper/root rw
     module_path: boot():/initramfs-linux.img
-
-/Osmium (fallback initramfs)
-    protocol: linux
-    path: boot():/vmlinuz-linux
-    cmdline: root=/dev/mapper/root rw
-    module_path: boot():/initramfs-linux-fallback.img
 `
 	if got != want {
 		t.Errorf("limine.conf =\n%s\nwant\n%s", got, want)

@@ -50,16 +50,17 @@ type LimineConfig struct {
 	Entries        []LimineEntry
 }
 
-// DefaultLimineConfig returns the entries for the stock kernel: the normal
-// initramfs and the fallback one.
+// DefaultLimineConfig returns the entry for the stock kernel. Arch's
+// linux preset no longer builds a fallback initramfs, so there is one.
 func DefaultLimineConfig(cmdline string) LimineConfig {
-	kernel := BootFile{Path: "vmlinuz-linux"}
 	return LimineConfig{
 		TimeoutSeconds: 3,
-		Entries: []LimineEntry{
-			{Title: "Osmium", Kernel: kernel, Modules: []BootFile{{Path: "initramfs-linux.img"}}, Cmdline: cmdline},
-			{Title: "Osmium (fallback initramfs)", Kernel: kernel, Modules: []BootFile{{Path: "initramfs-linux-fallback.img"}}, Cmdline: cmdline},
-		},
+		Entries: []LimineEntry{{
+			Title:   "Osmium",
+			Kernel:  BootFile{Path: "vmlinuz-linux"},
+			Modules: []BootFile{{Path: "initramfs-linux.img"}},
+			Cmdline: cmdline,
+		}},
 	}
 }
 

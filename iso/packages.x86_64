@@ -8,6 +8,7 @@ amd-ucode
 intel-ucode
 bash-completion
 less
+pv
 nano
 vim
 man-db

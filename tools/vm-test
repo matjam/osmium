@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# End-to-end test of the Osmium installer in QEMU (UEFI via OVMF, TPM2 via
+# swtpm), entirely headless.
+#
+#   tools/vm-test [--no-tpm] [--prompt-user] [--skip-build]
+#
+# 1. Builds the ISO (unless --skip-build and one exists in out/).
+# 2. Boots it with the answers file passed as the system credential
+#    "osmium.answers"; the ISO's osmium-autoinstall.service installs to the
+#    virtual disk and powers off. Results come back through a 9p share.
+# 3. Boots the installed disk with a "home.create.<user>" credential so
+#    systemd-homed-firstboot creates the user, then tools/vm-serial.py logs
+#    in on the serial console and checks the result. With --prompt-user no
+#    credential is passed and the script answers homed-firstboot's
+#    interactive prompts on the console instead, as a person would.
+#
+# Everything lives in work/vm/<tpm|notpm>/. Every QEMU run has a wall-clock
+# cap. Only the VM's own disk image is ever partitioned.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mode=tpm
+build=1
+prompt=0
+for arg in "$@"; do
+    case "$arg" in
+        --no-tpm) mode=notpm ;;
+        --prompt-user) prompt=1 ;;
+        --skip-build) build=0 ;;
+        *) echo "usage: $0 [--no-tpm] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
+    esac
+done
+
+install_timeout="${OSMIUM_INSTALL_TIMEOUT:-2400}"
+boot_timeout="${OSMIUM_BOOT_TIMEOUT:-900}"
+ovmf_code=/usr/share/edk2/x64/OVMF_CODE.4m.fd
+ovmf_vars=/usr/share/edk2/x64/OVMF_VARS.4m.fd
+user=osmtest
+
+log() { printf '==> %s\n' "$*"; }
+die() { printf 'vm-test: %s\n' "$*" >&2; exit 1; }
+
+if (( build )) || ! compgen -G "$repo/out/osmium-*.iso" >/dev/null; then
+    log "Building the ISO"
+    "$repo/tools/build-iso"
+fi
+iso="$(ls -t "$repo"/out/osmium-*.iso | head -n1)"
+log "Using $iso"
+
+vm="$repo/work/vm/$mode"
+(( prompt )) && vm+="-prompt"
+rm -rf "$vm"
+mkdir -p "$vm/share" "$vm/tpm"
+truncate -s 24G "$vm/disk.raw"
+cp "$ovmf_vars" "$vm/vars.fd"
+
+pids=()
+cleanup() {
+    for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+
+start_swtpm() {
+    rm -f "$vm/swtpm.sock"
+    swtpm socket --tpm2 --tpmstate dir="$vm/tpm" \
+        --ctrl type=unixio,path="$vm/swtpm.sock" --terminate \
+        --log file="$vm/swtpm.log" &
+    pids+=($!)
+    for _ in $(seq 50); do [[ -S $vm/swtpm.sock ]] && return; sleep 0.1; done
+    die "swtpm did not start"
+}
+
+qemu_base() {
+    local args=(
+        -machine q35,accel=kvm -cpu host -smp 4 -m 4096
+        -drive if=pflash,format=raw,readonly=on,file="$ovmf_code"
+        -drive if=pflash,format=raw,file="$vm/vars.fd"
+        -drive file="$vm/disk.raw",if=virtio,format=raw,discard=unmap
+        -netdev user,id=net0 -device virtio-net-pci,netdev=net0
+        -display none -monitor none -no-reboot
+    )
+    if [[ $mode == tpm ]]; then
+        args+=(-chardev socket,id=chrtpm,path="$vm/swtpm.sock"
+               -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
+    fi
+    printf '%s\n' "${args[@]}"
+}
+
+# ---- Phase 1: unattended install from the ISO ----
+cat > "$vm/share/answers.json" <<EOF
+{
+  "disk": "/dev/vda",
+  "hostname": "osmium-test",
+  "timezone": "Europe/London",
+  "keymap": "us",
+  "confirm_erase": "/dev/vda",
+  "recovery_key_file": "/run/osmium-test/recovery-key",
+  "kernel_cmdline_extra": "console=tty0 console=ttyS0,115200"
+}
+EOF
+
+[[ $mode == tpm ]] && start_swtpm
+log "Phase 1: installing (cap ${install_timeout}s, serial log $vm/install-serial.log)"
+mapfile -t base < <(qemu_base)
+set +e
+timeout "$install_timeout" qemu-system-x86_64 "${base[@]}" \
+    -cdrom "$iso" -boot order=d \
+    -fw_cfg name=opt/io.systemd.credentials/osmium.answers,file="$vm/share/answers.json" \
+    -virtfs local,path="$vm/share",mount_tag=osmium-test,security_model=mapped-xattr,id=share \
+    -serial file:"$vm/install-serial.log"
+rc=$?
+set -e
+(( rc == 124 )) && die "install timed out; see $vm/install-serial.log"
+(( rc == 0 )) || die "QEMU exited with $rc during install"
+[[ -f $vm/share/result ]] || die "installer left no result; see $vm/install-serial.log"
+result="$(cat "$vm/share/result")"
+[[ $result == 0 ]] || die "installer failed (rc=$result); see $vm/share/install.log"
+log "Install finished"
+if [[ $mode == tpm ]]; then
+    [[ -s $vm/share/recovery-key ]] || die "no recovery key written"
+    log "Recovery key: $(cat "$vm/share/recovery-key")"
+else
+    [[ ! -e $vm/share/recovery-key ]] || die "recovery key written without a TPM"
+fi
+
+# ---- Phase 2: first boot of the installed disk ----
+password="$(openssl rand -hex 12)"
+echo "$password" > "$vm/user-password"
+hashed="$(openssl passwd -6 "$password")"
+cat > "$vm/home.create.json" <<EOF
+{
+  "userName": "$user",
+  "realName": "Osmium Test",
+  "enforcePasswordPolicy": false,
+  "secret": { "password": ["$password"] },
+  "privileged": { "hashedPassword": ["$hashed"] }
+}
+EOF
+
+[[ $mode == tpm ]] && start_swtpm
+log "Phase 2: first boot (cap ${boot_timeout}s, serial log $vm/boot-serial.log)"
+cred=(-fw_cfg name=opt/io.systemd.credentials/home.create.$user,file="$vm/home.create.json")
+(( prompt )) && cred=()
+timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${cred[@]}" \
+    -serial unix:"$vm/serial.sock",server=on,wait=off &
+qemu_pid=$!
+pids+=($qemu_pid)
+
+enc=()
+[[ $mode == tpm ]] && enc=(--encrypted --recovery-key-file "$vm/share/recovery-key")
+(( prompt )) && enc+=(--prompt-user)
+set +e
+timeout "$boot_timeout" python3 "$repo/tools/vm-serial.py" --socket "$vm/serial.sock" \
+    --log "$vm/boot-serial.log" --user "$user" --password "$password" "${enc[@]}"
+checks=$?
+set -e
+if (( checks != 0 )); then
+    kill "$qemu_pid" 2>/dev/null || true
+fi
+wait "$qemu_pid" 2>/dev/null || true
+
+if (( checks == 0 )); then
+    log "vm-test ($mode): PASS"
+else
+    log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"
+    exit 1
+fi
