@@ -39,12 +39,25 @@ compgen -G '/dev/dri/card*' >/dev/null || use_kmscon=0
 command -v kmscon >/dev/null || use_kmscon=0
 
 if (( use_kmscon )); then
-    kmscon --vt=1 --no-switchvt --login -- /usr/local/bin/osmium-console --session \
-        >"$state/kmscon.log" 2>&1
+    # Let a GPU driver that is still loading take over from simpledrm
+    # first: when it does so under kmscon, kmscon loses its display and
+    # exits. If that happens anyway after the session started, start
+    # kmscon again on the new device.
+    udevadm settle --timeout=15 2>/dev/null || true
+    for try in 1 2 3; do
+        rm -f "$marker"
+        kmscon --vt=1 --no-switchvt --login -- /usr/local/bin/osmium-console --session \
+            >>"$state/kmscon.log" 2>&1
+        [[ -e $marker ]] || break
+        echo "osmium-console: kmscon exited (try $try); starting it again." >>"$state/kmscon.log"
+        sleep 1
+        udevadm settle --timeout=5 2>/dev/null || true
+    done
     if [[ -e $marker ]]; then
-        exit 0
+        echo "osmium-console: the graphical console keeps exiting (see $state/kmscon.log);" >&2
+    else
+        echo "osmium-console: the graphical console did not start (see $state/kmscon.log);" >&2
     fi
-    echo "osmium-console: the graphical console did not start (see $state/kmscon.log);" >&2
     echo "osmium-console: using the basic console." >&2
 fi
 
