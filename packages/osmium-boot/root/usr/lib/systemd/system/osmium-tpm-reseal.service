@@ -1,8 +1,12 @@
 [Unit]
 Description=Seal the disk key to the TPM with Secure Boot on (PCR 7)
 ConditionPathExists=/var/lib/osmium/tpm-reseal-pending
+ConditionSecurity=tpm2
+# Order after the TPM but don't pull tpm2.target in: it wants dev-tpm0.device,
+# and Wants= is followed even when the conditions above fail, so a machine
+# without a TPM would wait 90 seconds for the device on every boot.
+# systemd-tpm2-generator already pulls tpm2.target in when a TPM exists.
 After=local-fs.target tpm2.target
-Wants=tpm2.target
 
 [Service]
 Type=oneshot

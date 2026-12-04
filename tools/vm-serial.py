@@ -585,6 +585,8 @@ def main():
     rc, out = s.run("systemctl --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)
     ok &= check("no failed units", count is not None and count.group(1) == "0", out)
+    rc, out = sudo("journalctl -b --no-pager -o cat | grep -c 'Timed out waiting for device' || true")
+    ok &= check("boot waited on no missing device (e.g. /dev/tpm0 without a TPM)", out.strip().splitlines()[-1:] == ["0"], out)
 
     if args.first_boot:
         ok &= check_no_password(s, sudo, [p for p in (args.password, args.new_password) if p])
