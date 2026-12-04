@@ -353,6 +353,151 @@ def check_kernel_update(s, sudo):
     return ok
 
 
+def busy(png):
+    """True if the screendump shows more than a blank or text-mode screen:
+    many distinct colours (a wallpaper, a rendered UI)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return True
+    with Image.open(png) as im:
+        colours = im.convert("RGB").resize((320, 200)).getcolors(maxcolors=100000)
+    return colours is None or len(colours) > 200
+
+
+def shot(q, shots, name):
+    path = f"{shots}/{name}.png"
+    q.cmd("screendump", filename=path, format="png")
+    print(f"screendump: {path}")
+    return path
+
+
+def greeter_login(s, q, shots, user, password, timeout=300):
+    """Wait for DMS's greeter to draw, then log in through it with the
+    keyboard, as a person would."""
+    from qmp import char_combo
+    deadline = time.monotonic() + timeout
+    while True:
+        p = shot(q, shots, "greeter")
+        if busy(p):
+            break
+        if time.monotonic() > deadline:
+            return check("the greeter is on screen", False, "the screen stayed blank")
+        time.sleep(5)
+    # Let it finish its intro animation and focus its input.
+    time.sleep(10)
+    shot(q, shots, "greeter")
+    check("the greeter is on screen", True)
+
+    def typ(text):
+        for c in text:
+            q.keys(char_combo(c))
+            time.sleep(0.08)
+    typ(user)
+    q.keys("ret")
+    time.sleep(3)
+    shot(q, shots, "greeter-user")
+    typ(password)
+    q.keys("ret")
+    return True
+
+
+def check_desktop(s, sudo, q, shots, user, password):
+    """The graphical session: Hyprland and DMS run for the user in the homed
+    home, the keyring is unlocked, portals, PipeWire, fonts, printing."""
+    ok = True
+    uid = s.run(f"id -u {user}")[1].strip().splitlines()[-1]
+    env = f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"
+    for _ in range(60):
+        rc, out = s.run("loginctl list-sessions --no-legend; loginctl show-session -p Type -p Desktop -p Service -p TTY $(loginctl list-sessions --no-legend | awk '$3==\"" + user + "\" {print $1}')")
+        if "Type=wayland" in out:
+            break
+        time.sleep(3)
+    print(out.strip())
+    ok &= check("greetd started a Wayland session for the user", "Type=wayland" in out and "Service=greetd" in out, out)
+    rc, out = s.run(f"pgrep -u {user} -a Hyprland; pgrep -u {user} -af 'dms run|quickshell|qs '")
+    print(out.strip())
+    ok &= check("Hyprland runs as the user", re.search(r"\bHyprland\b", out) is not None, out)
+    for _ in range(40):
+        rc, out = s.run(f"{env} systemctl --user is-active dms.service")
+        if out.strip().endswith("active") and "inactive" not in out:
+            break
+        time.sleep(3)
+    ok &= check("DankMaterialShell (dms.service) is active", out.strip().endswith("active") and "inactive" not in out, out)
+    hypr = f"{env} HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/{uid}/hypr | head -n1) hyprctl"
+    rc, out = s.run(f"{hypr} version | head -n3; {hypr} monitors | head -n3; {hypr} configerrors")
+    print(out.strip())
+    ok &= check("hyprctl reaches the user's Hyprland", rc == 0 and "Hyprland" in out and "Monitor" in out, out)
+    ok &= check("Hyprland reports no config errors", "rror" not in out.split("Monitor", 1)[-1].split("\n", 3)[-1] or "no errors" in out.lower(), out)
+    rc, out = s.run(f"{hypr} layers | grep -c 'namespace: dms' ; {hypr} layers | grep -o 'namespace: [a-z:-]*' | sort -u | head -20")
+    print(out.strip())
+    ok &= check("DMS draws its bar and wallpaper (layer surfaces)", re.search(r"namespace: dms", out) is not None, out)
+
+    rc, out = s.run(f"homectl inspect {user} --no-pager | grep -E 'State|Storage'; findmnt -no SOURCE,FSTYPE /home/{user}")
+    ok &= check("the home is the homed LUKS home, active", "luks" in out and "/dev/mapper/home-" in out and "active" in out, out)
+
+    rc, out = s.run(f"{env} timeout 30 sh -c 'printf osmium-secret | secret-tool store --label=osmium-test osmium test && secret-tool lookup osmium test'")
+    print(out.strip())
+    ok &= check("gnome-keyring is unlocked: secret-tool stores and reads a secret without a prompt", rc == 0 and "osmium-secret" in out, out)
+    rc, out = s.run(f"{env} busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked")
+    ok &= check("the login keyring is unlocked", "false" in out, out)
+
+    rc, out = s.run(f"{env} timeout 30 busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop "
+                    "org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme; "
+                    f"sleep 2; {env} systemctl --user is-active xdg-desktop-portal.service xdg-desktop-portal-hyprland.service xdg-desktop-portal-gtk.service")
+    print(out.strip())
+    ok &= check("portals are up (xdg-desktop-portal, -hyprland, -gtk)", out.strip().split()[-3:] == ["active"] * 3, out)
+    rc, out = s.run(f"{env} systemctl --user is-active pipewire.service pipewire-pulse.service wireplumber.service; {env} timeout 10 wpctl status | head -n 12")
+    print(out.strip())
+    ok &= check("PipeWire, pipewire-pulse and WirePlumber run", out.split()[:3] == ["active"] * 3, out)
+
+    rc, out = s.run("fc-match emoji; fc-match 'sans-serif:charset=1f600'; fc-match monospace; fc-match sans-serif")
+    print(out.strip())
+    lines = out.strip().splitlines()
+    ok &= check("fonts: emoji resolves to Noto Color Emoji, also as the sans-serif fallback",
+                len(lines) >= 4 and "Noto Color Emoji" in lines[-4] and "Noto Color Emoji" in lines[-3], out)
+    ok &= check("fonts: monospace is JetBrains Mono Nerd Font, sans-serif Noto Sans",
+                "JetBrains" in lines[-2] and "Noto Sans" in lines[-1], out)
+
+    rc, out = s.run("systemctl is-active cups.socket avahi-daemon.service bluetooth.service power-profiles-daemon.service greetd.service; "
+                    "systemctl is-enabled cups-browsed.service; systemctl get-default")
+    print(out.strip())
+    ok &= check("cups (socket), avahi, bluetooth, power-profiles-daemon and greetd are up; graphical.target is the default",
+                out.split()[:5] == ["active"] * 5 and "enabled" in out and "graphical.target" in out, out)
+    rc, out = s.run("grep -E 'pam_gnome_keyring' /etc/pam.d/greetd /etc/pam.d/passwd; grep '^hosts:' /etc/nsswitch.conf")
+    ok &= check("PAM and nsswitch migrations applied", out.count("pam_gnome_keyring") == 3 and "mdns_minimal" in out, out)
+    rc, out = s.run("cat /var/lib/osmium/presets")
+    ok &= check("the preset hook recorded Osmium's rules", "system enable greetd.service" in out and "user enable dms.service" in out, out)
+    rc, out = s.run(f"ls -la ~/.config/hypr ~/.config/hypr/osmium/ && readlink ~/.config/hypr/osmium")
+    ok &= check("the user's Hyprland config was seeded and links to Osmium's defaults",
+                "/usr/share/osmium/hypr" in out and "hyprland.lua" in out, out)
+
+    # Apps, through the keybindings.
+    def press(combo, name, wait=12):
+        q.keys(combo)
+        time.sleep(wait)
+        return shot(q, shots, name)
+    shot(q, shots, "desktop")
+    press("meta_l-ret", "terminal")
+    rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+    ok &= check("Super+Return opens Ghostty", "com.mitchellh.ghostty" in out, out)
+    press("meta_l-e", "nautilus", 15)
+    rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+    print(out.strip())
+    ok &= check("Super+E opens Nautilus", "org.gnome.Nautilus" in out, out)
+    press("meta_l-spc", "launcher", 5)
+    q.keys("esc")
+    time.sleep(2)
+    press("meta_l-k", "keybinds", 5)
+    q.keys("esc")
+    time.sleep(1)
+
+    rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
+    count = re.search(r"(\d+)\s*$", out)
+    ok &= check("no failed user units", count is not None and count.group(1) == "0", out)
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True)
@@ -375,10 +520,17 @@ def main():
                     help="finish by setting Limine's one-shot entry to the newest snapshot; write its number to FILE")
     ap.add_argument("--snapshot-boot", type=int, metavar="N",
                     help="this boot is snapshot N: check that instead of the full set")
+    ap.add_argument("--desktop", metavar="QMP_SOCKET",
+                    help="log in through the graphical greeter (keys over QMP) and check the desktop")
+    ap.add_argument("--shots", help="directory for the desktop screendumps")
     args = ap.parse_args()
 
     s = Serial(args.socket, args.log)
     ok = True
+    q = None
+    if args.desktop:
+        from qmp import QMP
+        q = QMP(args.desktop)
 
     if args.prompt_user:
         # The prompts the user sees at first boot: name, then password twice.
@@ -415,6 +567,13 @@ def main():
         check("boots to a login prompt without asking for a password", False, str(e))
         return 1
     check("boots to a login prompt without asking for a password", True)
+
+    if q:
+        # The graphical login comes first, so it is what unlocks the home.
+        if not greeter_login(s, q, args.shots, args.user, args.password):
+            return 1
+        time.sleep(30)
+        shot(q, args.shots, "after-login")
 
     # Let the console settle (homed-firstboot and boot messages), then log in.
     time.sleep(3)
@@ -504,6 +663,8 @@ def main():
     ok &= check_boot_chain(s, sudo)
     ok &= check_snapper(s, sudo, args.first_boot)
     ok &= check_migrations(s, sudo)
+    if q:
+        ok &= check_desktop(s, sudo, q, args.shots, args.user, args.password)
     if args.first_boot:
         ok &= check_repo(s, sudo, args.key)
         ok &= check_kernel_update(s, sudo)

@@ -2,7 +2,7 @@
 # End-to-end test of the Osmium installer in QEMU (UEFI via OVMF, TPM2 via
 # swtpm), entirely headless.
 #
-#   tools/vm-test [--no-tpm | --secureboot | --secureboot-later] [--prompt-user] [--skip-build]
+#   tools/vm-test [--no-tpm | --secureboot | --secureboot-later | --desktop] [--prompt-user] [--skip-build]
 #
 # 1. Builds the ISO (unless --skip-build and one exists in out/).
 # 2. Boots it with the answers file passed as the system credential
@@ -28,7 +28,15 @@
 #    osmium-secureboot-enroll; the second boot must come up with Secure
 #    Boot on and reseal the TPM2 slot, and a third boot must unlock with
 #    the resealed slot.
-# 6. Every mode then boots the newest snapshot from its Limine entry
+# --desktop: the TPM2 path, with a virtio GPU rendered by the host's GPU
+#    (virtio-vga-gl, virgl, -display egl-headless) so Hyprland has OpenGL.
+#    The first boot logs in through DMS's greeter with keys sent over QMP,
+#    then checks the graphical session on the serial console (Hyprland and
+#    DMS for the user, the homed home, gnome-keyring unlocked, portals,
+#    PipeWire, fonts, printing services), opens a terminal, Nautilus, the
+#    launcher and the keybind cheat sheet through their keybindings, and
+#    saves a screendump of each in work/vm/desktop/shots/. It stops there.
+# 6. Every other mode then boots the newest snapshot from its Limine entry
 #    (selected with the Boot Loader Interface's one-shot entry, as
 #    "systemctl reboot --boot-loader-entry" would) and checks it is the
 #    snapshot's content on a tmpfs overlay, with Secure Boot on where the
@@ -51,9 +59,10 @@ for arg in "$@"; do
         --no-tpm) mode=notpm ;;
         --secureboot) mode=secureboot ;;
         --secureboot-later) mode=secureboot-later ;;
+        --desktop) mode=desktop ;;
         --prompt-user) prompt=1 ;;
         --skip-build) build=0 ;;
-        *) echo "usage: $0 [--no-tpm | --secureboot | --secureboot-later] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--no-tpm | --secureboot | --secureboot-later | --desktop] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
     esac
 done
 
@@ -125,13 +134,25 @@ qemu_base() {
         -drive if=pflash,format=raw,file="$d/vars.fd"
         -drive file="$d/disk.raw",if=virtio,format=raw,discard=unmap
         -netdev user,id=net0 -device virtio-net-pci,netdev=net0
-        -display none -monitor none -no-reboot
+        -monitor none -no-reboot
     )
+    (( ${#gfx[@]} )) || args+=(-display none)
     if (( tpm )); then
         args+=(-chardev socket,id=chrtpm,path="$d/swtpm.sock"
                -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
     fi
     printf '%s\n' "${args[@]}"
+}
+
+# The desktop mode's display: a virgl-accelerated virtio GPU rendered on
+# the host's GPU, headless, with QMP for screendumps and keys. Only the
+# installed system's boots use it (gfx is set after the install).
+gfx=()
+desktop_gfx() {
+    local render="${OSMIUM_RENDER_NODE:-$(ls /dev/dri/renderD* 2>/dev/null | head -n1)}"
+    [[ -n $render ]] || die "--desktop needs a host render node (/dev/dri/renderD*) for virgl"
+    gfx=(-device virtio-vga-gl,xres=1920,yres=1080 -display egl-headless,rendernode="$render"
+         -qmp unix:"$vm/qmp.sock",server=on,wait=off)
 }
 
 # ---- Phase 1: unattended install from the ISO ----
@@ -198,8 +219,8 @@ boot_installed() {
     shift 2
     (( tpm )) && start_swtpm
     log "$phase (cap ${boot_timeout}s, serial log $vm/$name.log)"
-    rm -f "$vm/serial.sock"
-    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${cred[@]}" \
+    rm -f "$vm/serial.sock" "$vm/qmp.sock"
+    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${cred[@]}" "${gfx[@]}" \
         -serial unix:"$vm/serial.sock",server=on,wait=off &
     local qemu_pid=$!
     pids+=($qemu_pid)
@@ -225,8 +246,20 @@ enc=()
 first=(--first-boot)
 (( prompt )) && first+=(--prompt-user)
 [[ $mode == secureboot-later ]] && first+=(--enroll-secureboot)
+if [[ $mode == desktop ]]; then
+    desktop_gfx
+    mapfile -t base < <(qemu_base)
+    rm -rf "$vm/shots"
+    mkdir -p "$vm/shots"
+    first=(--desktop "$vm/qmp.sock" --shots "$vm/shots")
+fi
 boot_installed "Phase 2: first boot" boot-serial "${first[@]}" ||
     { log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"; exit 1; }
+if [[ $mode == desktop ]]; then
+    log "Screendumps: $(echo "$vm"/shots/*.png)"
+    log "vm-test ($mode): PASS"
+    exit 0
+fi
 
 # The user exists now; the second boot needs no credential. The last
 # regular boot leaves a marker on / and sets Limine's one-shot entry to
