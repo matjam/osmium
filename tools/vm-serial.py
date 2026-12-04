@@ -749,6 +749,8 @@ def hold(s, q, shots, tour):
         out = ""
         try:
             if cmd == "!quit":
+                with open(outf, "w") as f:
+                    f.write("bye")
                 break
             elif cmd.startswith("!shot "):
                 out = shot(q, shots, cmd.split(None, 1)[1])
