@@ -1,0 +1,10 @@
+#!/bin/sh
+# User migration 0001: create ~/.config/osmium with a README explaining
+# where Osmium's defaults live. Never replaces a file that is already there.
+set -eu
+root="${OSMIUM_ROOT:-}"
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/osmium"
+[ -e "$dir/README" ] && exit 0
+mkdir -p "$dir"
+cp "$root/usr/share/osmium/user-README" "$dir/README.new"
+mv "$dir/README.new" "$dir/README"

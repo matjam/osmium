@@ -1,0 +1,15 @@
+#!/bin/sh
+# System migration 0001: give the administrator an /etc/osmium/boot.conf
+# to edit, holding osmium-boot's defaults commented out. Never replaces a
+# file that is already there.
+set -eu
+root="${OSMIUM_ROOT:-}"
+conf="$root/etc/osmium/boot.conf"
+[ -e "$conf" ] && exit 0
+install -d -m 755 "$root/etc/osmium"
+{
+    echo "# Local overrides for osmium-boot. Defaults: /usr/share/osmium/boot.conf."
+    echo "# Uncomment a setting to change it."
+    sed -e '/^#/d' -e '/^$/d' -e 's/^/#/' "$root/usr/share/osmium/boot.conf"
+} > "$conf.new"
+mv "$conf.new" "$conf"

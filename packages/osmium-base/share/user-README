@@ -1,0 +1,10 @@
+Osmium configuration
+====================
+
+Osmium's defaults are read-only and live in /usr/share/osmium (and in
+/etc/xdg for programs that read it). Your own settings go here, in
+~/.config, and either include the defaults or replace them. Osmium
+packages never overwrite files in your home: when a default changes in a
+way that needs your files touched, a numbered migration does it once
+(see /usr/share/osmium/migrations/user; what has run is recorded in
+~/.local/state/osmium/migrations).
