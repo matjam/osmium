@@ -1,0 +1,6 @@
+# Osmium's defaults for its apps (osmium-apps). Users' own gsettings win.
+# Text Editor would recolour its whole window from the editor's style
+# scheme (neutral grey); off, its header bar and dialogs wear the same
+# wallpaper palette as every other GTK app. The text area keeps the scheme.
+[org.gnome.TextEditor]
+recolor-window=false

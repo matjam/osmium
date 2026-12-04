@@ -1,5 +1,7 @@
 [Unit]
 Description=Run Osmium's pending user migrations
+# People only: not the greeter or other system accounts with a user manager.
+ConditionUser=!@system
 Documentation=file:///usr/share/osmium/user-README
 
 [Service]

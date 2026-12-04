@@ -1,5 +1,7 @@
 [Unit]
 Description=Give DMS its copy of adw-gtk3 to colour (what "Apply GTK colors" does)
+# People only: not the greeter or other system accounts with a user manager.
+ConditionUser=!@system
 Before=dms.service
 
 [Service]

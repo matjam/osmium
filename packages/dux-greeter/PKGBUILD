@@ -11,7 +11,7 @@
 # tree).
 pkgname=dux-greeter
 pkgver=2.1.2
-pkgrel=1
+pkgrel=2
 pkgdesc='greetd login screen with the Dux Shell (DankMaterialShell) look'
 arch=(x86_64)
 url='https://github.com/duxlabs-dev/dux-greeter'
@@ -23,6 +23,20 @@ conflicts=(dms-greeter greetd-dms-greeter dux-greeter-bin)
 options=(!debug)
 source=("https://github.com/duxlabs-dev/dux-greeter/releases/download/v$pkgver/dank-greeter-$pkgver.tar.gz")
 sha256sums=('38d4d5e0d2d2e1d7f556c8af34e314787ed522768bd660c1957c108e283e32f6')
+
+prepare() {
+  cd "dank-greeter-$pkgver"
+  # The greeter lists people from "getent passwd" with UIDs 1000-59999,
+  # which leaves out systemd-homed's range (60001-60513), where every
+  # Osmium account lives. Without this the greeter never finds the user's
+  # theme slot and shows its stock look. Fails loudly if upstream changes
+  # the filter.
+  local files
+  files="$(grep -rlF '$3>=1000 && $3<60000' --include='*.qml' --include='*.js' .)"
+  [[ -n $files ]] || { echo "dux-greeter: user filter not found" >&2; return 1; }
+  sed -i 's/\$3>=1000 \&\& \$3<60000/$3>=1000 \&\& ($3<60000 || ($3>=60001 \&\& $3<=60513))/' $files
+  ! grep -rqF '$3>=1000 && $3<60000' $files
+}
 
 build() {
   cd "dank-greeter-$pkgver/core"

@@ -542,10 +542,16 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
         q.keys("meta_l-q"); time.sleep(2)
         close_all()
         # A polkit question, as any app would ask it: DMS's agent answers.
-        s.run(f"{env} systemd-run --user --collect --quiet pkexec true")
+        unit = f"osmium-tour-pkexec-{tag}"
+        s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} pkexec /usr/bin/true")
         time.sleep(6)
         shot(q, shots, f"{tag}-polkit")
-        q.keys("esc"); time.sleep(2)
+        typ(password)
+        q.keys("ret")
+        time.sleep(6)
+        out = s.run(f"journalctl -b --no-pager -o cat -t pkexec | tail -n 3")[1]
+        r &= check(f"{tag}: DMS's polkit agent asked and the password was accepted",
+                   out.count("COMMAND=/usr/bin/true") >= (1 if tag == "blue" else 2), out)
         r &= check(f"{tag}: Firefox opens", app("firefox", "firefox", f"{tag}-firefox", 90))
         time.sleep(10)
         shot(q, shots, f"{tag}-firefox")
@@ -592,8 +598,9 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
         s.run(f"loginctl terminate-session {sid}")
         time.sleep(25)
         shot(q, shots, "greeter-after-logout")
-        print(s.run("cat /var/cache/dms-greeter/.local/state/memory.json; echo; "
-                    f"grep -o '\"greeterRemember[^,]*' /var/cache/dms-greeter/users/{user}/settings.json ~/.config/dms/settings.json")[1].strip())
+        out = s.run("cat /var/cache/dms-greeter/.local/state/memory.json")[1]
+        ok &= check("the greeter remembers the user (and so shows their palette)",
+                    f'"lastSuccessfulUser": "{user}"' in out, out)
     return ok
 
 
@@ -683,7 +690,7 @@ def check_desktop(s, sudo, q, shots, user, password):
     # window opens). If a trial run shows that, apps started from now on
     # render OpenGL in software; Hyprland and DMS keep the GPU. Real
     # hardware needs none of this.
-    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 40 ghostty 2>&1 | tail -n 20", 90)
+    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 30 ghostty --gtk-single-instance=false 2>&1 | grep -E 'BadMatch|loaded OpenGL' | tail -n 5", 90)
     print(out.strip())
     if "BadMatch" in out:
         print("virgl offers no OpenGL 4.3 here: apps render in software")
