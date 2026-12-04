@@ -64,8 +64,15 @@ var Subvolumes = []Subvolume{
 
 // Packages is what pacstrap installs, from the Osmium repository on the
 // ISO: osmium-base pulls in the base system and Osmium's configuration,
-// osmium-boot the Secure Boot chain and snapshot boot entries.
-var Packages = []string{"osmium-base", "osmium-boot"}
+// osmium-boot the Secure Boot chain and snapshot boot entries,
+// osmium-desktop Hyprland, DankMaterialShell and the greeter, and
+// osmium-apps the applications. The system boots to graphical.target
+// (systemd's default), where osmium-desktop's preset enables greetd.
+// pipewire-jack is named explicitly because pacman only prefers a
+// provider that is itself a target: ffmpeg and cava depend on "jack",
+// and without it pacman picks jack2, which conflicts with the
+// pipewire-jack that osmium-desktop depends on.
+var Packages = []string{"osmium-base", "osmium-boot", "osmium-desktop", "osmium-apps", "pipewire-jack"}
 
 // BootTool is osmium-boot on the installed system (from its package).
 const BootTool = "/usr/bin/osmium-boot"

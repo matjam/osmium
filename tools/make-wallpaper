@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Generate Osmium's default wallpaper.
+
+    tools/make-wallpaper [--ember] [output.jpg]
+
+Writes packages/osmium-desktop/root/usr/share/backgrounds/osmium/osmium.jpg
+by default; --ember writes the warm variant, osmium-ember.jpg, the same
+picture with red and blue swapped (a copper tone). The image is generated from this script alone (no third-party
+artwork), so it ships under Osmium's own licence. Deterministic: the same
+script always gives the same picture.
+
+A dark blue-grey field (osmium is a blue-grey metal) lit from the upper
+left, with a few soft overlapping crystal facets and a faint grain so
+large flat areas don't band. DMS derives the desktop's colours from it with
+matugen, so it keeps one clear hue.
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+W, H = 3840, 2160
+
+
+def main():
+    repo = Path(__file__).resolve().parent.parent
+    args = sys.argv[1:]
+    ember = "--ember" in args
+    args = [a for a in args if a != "--ember"]
+    name = "osmium-ember.jpg" if ember else "osmium.jpg"
+    out = Path(args[0]) if args else repo / "packages/osmium-desktop/root/usr/share/backgrounds/osmium" / name
+    rng = np.random.default_rng(76)  # osmium's atomic number
+
+    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
+    u, v = x / W, y / H
+
+    # Base: deep slate blue, lighter towards the upper left.
+    dark = np.array([10, 14, 26], np.float32)
+    mid = np.array([30, 48, 82], np.float32)
+    light = np.array([78, 112, 160], np.float32)
+    d = np.clip(np.hypot(u * 1.2 - 0.18, v - 0.12) / 1.25, 0, 1)
+    t = (1 - d) ** 2.2
+    img = dark + (mid - dark) * np.clip(t * 1.6, 0, 1)[..., None] + (light - mid) * np.clip(t * 1.6 - 1, 0, 1)[..., None]
+
+    # Crystal facets: half-planes through the lower right, each adding a
+    # little light along its edge and a tint on one side.
+    for _ in range(7):
+        a = rng.uniform(0.55, 1.35) * np.pi
+        cx, cy = rng.uniform(0.45, 0.95), rng.uniform(0.35, 0.95)
+        nx, ny = np.cos(a), np.sin(a)
+        s = (u - cx) * nx + (v - cy) * ny * (H / W)
+        side = 1 / (1 + np.exp(-s * 90))
+        edge = np.exp(-(s * 140) ** 2)
+        tint = np.array([rng.uniform(6, 14), rng.uniform(10, 20), rng.uniform(18, 32)], np.float32)
+        img += side[..., None] * tint * 0.9 + edge[..., None] * tint * 0.6
+
+    # Vignette and grain.
+    vig = 1 - 0.35 * np.clip(np.hypot(u - 0.5, v - 0.5) / 0.75, 0, 1) ** 2
+    img *= vig[..., None]
+    img += rng.normal(0, 1.6, (H, W, 1)).astype(np.float32)
+
+    if ember:
+        img = img[..., ::-1]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(out, quality=92, optimize=True, progressive=True)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()

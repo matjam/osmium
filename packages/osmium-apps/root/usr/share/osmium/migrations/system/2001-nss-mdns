@@ -1,0 +1,31 @@
+#!/bin/sh
+# System migration 2001 (osmium-apps): resolve .local names (network
+# printers, other machines) through avahi, by adding nss-mdns to the hosts
+# line of /etc/nsswitch.conf, as the Arch wiki describes:
+#
+#   hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns
+#
+# mdns_minimal goes before resolve (or before files if there is no resolve)
+# and answers only .local names, so other lookups are unchanged. Edits in
+# place and does nothing if the hosts line already mentions mdns.
+set -eu
+root="${OSMIUM_ROOT:-}"
+file="$root/etc/nsswitch.conf"
+[ -f "$file" ] || { echo "$file is missing" >&2; exit 1; }
+grep -Eq '^[[:space:]]*hosts:.*\bmdns' "$file" && exit 0
+grep -Eq '^[[:space:]]*hosts:' "$file" || { echo "$file has no hosts line" >&2; exit 1; }
+
+tmp="$file.osmium-new"
+awk '
+/^[[:space:]]*hosts:/ && !done {
+    ins = "mdns_minimal [NOTFOUND=return]"
+    if (sub(/[[:space:]]resolve([[:space:]]|$)/, " " ins " resolve ")) { done = 1 }
+    else if (sub(/[[:space:]]files([[:space:]]|$)/, " " ins " files ")) { done = 1 }
+    else { $0 = $0 " " ins; done = 1 }
+    sub(/[[:space:]]+$/, "")
+}
+{ print }
+' "$file" > "$tmp"
+chmod --reference="$file" "$tmp"
+mv "$tmp" "$file"
+echo "added mdns_minimal to the hosts line of $file"

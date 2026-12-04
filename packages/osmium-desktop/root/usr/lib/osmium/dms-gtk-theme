@@ -1,0 +1,42 @@
+#!/bin/sh
+# Osmium (osmium-desktop): what DMS's "Apply GTK colors" button does, so
+# nobody has to press it. Runs at every login, before the shell starts
+# (osmium-dms-gtk-theme.service).
+#
+# DMS colours GTK3 by patching a user copy of adw-gtk3 with the palette
+# matugen derives from the wallpaper; it patches only a copy it made,
+# recognised by a .dms-copy marker holding the source's checksum. This
+# makes that copy the way DMS's gtk.sh does (and remakes it when the
+# adw-gtk-theme package changed), so DMS patches it after every theme
+# change and GTK3 apps follow the wallpaper live. GTK4 and libadwaita take
+# the same colours from the dank-colors.css import in
+# ~/.config/gtk-4.0/gtk.css, seeded from /etc/skel.
+set -eu
+themes="${XDG_DATA_HOME:-$HOME/.local/share}/themes"
+
+for name in adw-gtk3 adw-gtk3-dark; do
+    src="/usr/share/themes/$name"
+    dest="$themes/$name"
+    [ -f "$src/gtk-3.0/gtk.css" ] || continue
+    sum="$(sha256sum "$src/gtk-3.0/gtk.css" | cut -d' ' -f1)"
+    if [ -d "$dest/gtk-3.0" ]; then
+        # A copy without DMS's marker is the user's own: leave it alone.
+        [ -f "$dest/.dms-copy" ] || continue
+        [ "$(sed -n 's/^sha256=//p' "$dest/.dms-copy")" = "$sum" ] && continue
+        rm -rf "$dest"
+    fi
+    mkdir -p "$themes"
+    rm -rf "$dest.new"
+    cp -RL "$src" "$dest.new"
+    chmod -R u+w "$dest.new"
+    printf 'src=%s\nsha256=%s\n' "$src" "$sum" > "$dest.new/.dms-copy"
+    mv "$dest.new" "$dest"
+done
+
+# With the adw-gtk3 copy carrying the colours, GTK3 needs no global
+# import (DMS's apply removes it too). GTK4 keeps its import.
+css="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/gtk.css"
+if [ -f "$css" ] && [ ! -L "$css" ] && grep -q '^@import url.*dank-colors\.css.*);$' "$css"; then
+    sed -i '/^@import url.*dank-colors\.css.*);$/d' "$css"
+    [ -s "$css" ] || rm -f "$css"
+fi

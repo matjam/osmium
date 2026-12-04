@@ -1,0 +1,12 @@
+[Unit]
+Description=Let each account publish its DMS theme to the login screen
+After=systemd-homed.service systemd-homed-firstboot.service systemd-userdbd.service
+Before=greetd.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/osmium/greeter-members
+
+[Install]
+WantedBy=multi-user.target

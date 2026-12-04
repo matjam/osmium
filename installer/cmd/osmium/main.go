@@ -1,10 +1,13 @@
-// Command osmium is Osmium's system tool. For now it runs migrations:
+// Command osmium is Osmium's system tool:
 //
 //	osmium migrate system   run pending system migrations (as root; from a pacman hook)
 //	osmium migrate user     run the calling user's pending migrations (from a systemd user unit)
+//	osmium presets apply    apply Osmium's systemd preset rules that are due (as root; from a
+//	                        pacman hook, which passes the unit files it installed on stdin)
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -14,9 +17,11 @@ import (
 	"syscall"
 
 	"github.com/matjam/osmium/installer/internal/migrate"
+	"github.com/matjam/osmium/installer/internal/presets"
 )
 
 const usage = `usage: osmium migrate system|user
+       osmium presets apply [--root DIR] < targets
 `
 
 func main() {
@@ -32,13 +37,28 @@ func main() {
 var errUsage = errors.New("bad arguments")
 
 func run(ctx context.Context, args []string) error {
-	if len(args) != 2 || args[0] != "migrate" {
-		fmt.Fprint(os.Stderr, usage)
-		return errUsage
-	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	switch {
+	case len(args) == 2 && args[0] == "migrate":
+		return runMigrate(ctx, log, args[1])
+	case len(args) >= 2 && args[0] == "presets" && args[1] == "apply":
+		root := "/"
+		switch rest := args[2:]; {
+		case len(rest) == 2 && rest[0] == "--root":
+			root = rest[1]
+		case len(rest) != 0:
+			fmt.Fprint(os.Stderr, usage)
+			return errUsage
+		}
+		return runPresets(ctx, log, root)
+	}
+	fmt.Fprint(os.Stderr, usage)
+	return errUsage
+}
+
+func runMigrate(ctx context.Context, log *slog.Logger, kind string) error {
 	r := migrate.Runner{Exec: migrate.Exec, Log: log, Out: os.Stdout}
-	switch args[1] {
+	switch kind {
 	case "system":
 		if os.Geteuid() != 0 {
 			return errors.New("system migrations must run as root")
@@ -59,7 +79,28 @@ func run(ctx context.Context, args []string) error {
 	}
 	res, err := r.Run(ctx)
 	if len(res.Ran) > 0 {
-		log.InfoContext(ctx, "migrations done", "kind", args[1], "ran", res.Ran, "already_done", res.Skipped)
+		log.InfoContext(ctx, "migrations done", "kind", kind, "ran", res.Ran, "already_done", res.Skipped)
+	}
+	return err
+}
+
+func runPresets(ctx context.Context, log *slog.Logger, root string) error {
+	if os.Geteuid() != 0 {
+		return errors.New("presets must be applied as root")
+	}
+	var targets []string
+	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			targets = append(targets, sc.Text())
+		}
+		if err := sc.Err(); err != nil {
+			return fmt.Errorf("read hook targets: %w", err)
+		}
+	}
+	applied, err := presets.Run(ctx, root, targets, presets.ExecSystemctl(os.Stdout))
+	for _, r := range applied {
+		log.InfoContext(ctx, "applied preset", "scope", r.Scope, "action", r.Action, "unit", r.Unit)
 	}
 	return err
 }

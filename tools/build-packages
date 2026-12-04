@@ -78,7 +78,7 @@ fi
 
 # Dependencies first: packages that others depend on are built (and
 # installed into the build chroot with -I) before them.
-order=(osmium-keyring osmium-boot osmium-base)
+order=(osmium-keyring osmium-boot osmium-base dux-greeter)
 if (( $# )); then
     pkgs=("$@")
 else
@@ -98,8 +98,14 @@ for name in "${pkgs[@]}"; do
     mkdir -p "$stage"
     cp "$src/PKGBUILD" "$stage/"
     cp "$src"/*.install "$stage/" 2>/dev/null || true
-    sed -i "s/^pkgver=.*/pkgver=$ver/" "$stage/PKGBUILD"
-    cp "$tarball" "$stage/osmium-$ver.tar.gz"
+    # Osmium's own packages build from the committed tree at its version;
+    # an upstream package (its source is not the Osmium tarball) keeps its
+    # own pkgver and sources, downloaded by makepkg and checked against
+    # its sha256sums.
+    if grep -q 'osmium-${pkgver}.tar.gz' "$src/PKGBUILD"; then
+        sed -i "s/^pkgver=.*/pkgver=$ver/" "$stage/PKGBUILD"
+        cp "$tarball" "$stage/osmium-$ver.tar.gz"
+    fi
 
     list="$(cd "$stage" && makepkg --config "$makepkg_conf" --packagelist)" || die "$name: makepkg --packagelist failed"
     mapfile -t files <<<"$list"
@@ -107,20 +113,37 @@ for name in "${pkgs[@]}"; do
     have=1
     for f in "${files[@]}"; do [[ -f $out/$(basename "$f") ]] || have=0; done
     if (( have )); then
-        log "$name $ver is already in the repository"
+        # Built before; add it if an earlier run stopped before repo-add.
+        for f in "${files[@]}"; do
+            entry="$(basename "$f" | sed -E 's/-[^-]+\.pkg\.tar\.zst$//')"
+            if ! tar -tzf "$out/osmium.db.tar.gz" 2>/dev/null | grep -qx "$entry/"; then
+                built+=("$out/$(basename "$f")")
+            fi
+        done
+        log "$name is already built"
         continue
     fi
 
-    # Osmium packages this one depends on come from out/repo.
+    srcinfo="$(cd "$stage" && makepkg --printsrcinfo)"
+    # A package that only ships files (no makedepends: osmium-desktop,
+    # osmium-apps) is built without installing its dependencies into the
+    # chroot, which would pull in the whole desktop for nothing.
+    makepkg_args=()
     install_args=()
-    while read -r dep; do
-        f="$(ls -t "$out/$dep"-r*.pkg.tar.zst 2>/dev/null | head -n1)"
-        [[ -n $f ]] || die "$name depends on $dep, which is not built yet"
-        install_args+=(-I "$f")
-    done < <(cd "$stage" && makepkg --printsrcinfo | awk '$1 == "depends" && $3 ~ /^osmium-/ {print $3}')
+    if ! awk '$1 == "makedepends" || $1 == "checkdepends" {found=1} END {exit !found}' <<<"$srcinfo"; then
+        makepkg_args=(-- --nodeps)
+    else
+        # Packages of this repository it depends on come from out/repo.
+        while read -r dep; do
+            [[ -f $repo/packages/$dep/PKGBUILD ]] || continue
+            f="$(ls -t "$out/$dep"-[0-9r]*.pkg.tar.zst 2>/dev/null | head -n1)"
+            [[ -n $f ]] || die "$name depends on $dep, which is not built yet"
+            install_args+=(-I "$f")
+        done < <(awk '$1 == "depends" {print $3}' <<<"$srcinfo")
+    fi
 
-    log "Building $name $ver"
-    (cd "$stage" && PKGDEST="$stage" timeout "$build_timeout" makechrootpkg -c -r "$chroot" "${install_args[@]}")
+    log "Building $name"
+    (cd "$stage" && PKGDEST="$stage" timeout "$build_timeout" makechrootpkg -c -r "$chroot" "${install_args[@]}" "${makepkg_args[@]}")
     for f in "${files[@]}"; do
         pkg="$stage/$(basename "$f")"
         [[ -f $pkg ]] || die "$name: makechrootpkg did not produce $(basename "$f")"

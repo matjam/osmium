@@ -1,0 +1,42 @@
+#!/bin/sh
+# System migration 1001 (osmium-desktop): unlock the GNOME keyring with the
+# login password.
+#
+# /etc/pam.d/greetd (owned by greetd) gets pam_gnome_keyring in its auth
+# stack (it keeps the password) and session stack (it starts the daemon if
+# needed and unlocks the "login" keyring, creating it with that password
+# the first time). systemd-homed's own PAM module, through
+# system-local-login, has already unlocked and mounted the home by then.
+#
+# /etc/pam.d/passwd gets it in the password stack, so "passwd" changes the
+# keyring's password along with the account's. ("homectl passwd" does not
+# go through PAM and leaves the keyring on the old password.)
+#
+# Edits in place, only adding lines that are missing, after the last line
+# of the same stack, so it is safe to run again and keeps local changes.
+set -eu
+root="${OSMIUM_ROOT:-}"
+
+# add <file> <type> <line>: append <line> after the last <type> line of
+# <file> unless pam_gnome_keyring already appears in that stack.
+add() {
+    file="$root/etc/pam.d/$1" type="$2" line="$3"
+    [ -f "$file" ] || { echo "$file is missing" >&2; exit 1; }
+    if grep -Eq "^[[:space:]]*-?$type[[:space:]].*pam_gnome_keyring\.so" "$file"; then
+        return 0
+    fi
+    last="$(grep -En "^[[:space:]]*-?$type[[:space:]]" "$file" | tail -n1 | cut -d: -f1)"
+    tmp="$file.osmium-new"
+    if [ -n "$last" ]; then
+        awk -v n="$last" -v l="$line" '{print} NR == n {print l}' "$file" > "$tmp"
+    else
+        { cat "$file"; echo "$line"; } > "$tmp"
+    fi
+    chmod --reference="$file" "$tmp"
+    mv "$tmp" "$file"
+    echo "added pam_gnome_keyring ($type) to $file"
+}
+
+add greetd auth    'auth       optional     pam_gnome_keyring.so'
+add greetd session 'session    optional     pam_gnome_keyring.so auto_start'
+add passwd password 'password   optional     pam_gnome_keyring.so'

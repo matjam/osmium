@@ -2,7 +2,7 @@
 # End-to-end test of the Osmium installer in QEMU (UEFI via OVMF, TPM2 via
 # swtpm), entirely headless.
 #
-#   tools/vm-test [--no-tpm | --secureboot | --secureboot-later] [--prompt-user] [--skip-build]
+#   tools/vm-test [--no-tpm | --secureboot | --secureboot-later | --desktop] [--prompt-user] [--skip-build]
 #
 # 1. Builds the ISO (unless --skip-build and one exists in out/).
 # 2. Boots it with the answers file passed as the system credential
@@ -35,7 +35,19 @@
 #    osmium-secureboot-enroll; the second boot must come up with Secure
 #    Boot on and reseal the TPM2 slot, and a third boot must unlock with
 #    the resealed slot.
-# 6. Every mode then boots the newest snapshot from its Limine entry
+# --desktop: the TPM2 path, with a virtio GPU rendered by the host's GPU
+#    (virtio-vga-gl, virgl, -display egl-headless) so Hyprland has OpenGL.
+#    The first boot logs in through DMS's greeter with keys sent over QMP,
+#    then checks the graphical session on the serial console (Hyprland and
+#    DMS for the user, the homed home, gnome-keyring unlocked, portals,
+#    PipeWire, fonts, printing services), opens a terminal, Nautilus, the
+#    launcher and the keybind cheat sheet through their keybindings, and
+#    saves a screendump of each in work/vm/desktop/shots/. It stops there.
+#    QEMU's screendump cannot read a GL scanout, so the frames come from
+#    QEMU's VNC server on a unix socket (tools/qmp.py). With
+#    OSMIUM_REUSE_INSTALL=1 it boots the disk the last --desktop run
+#    installed instead of installing again (for iterating on the desktop).
+# 6. Every other mode then boots the newest snapshot from its Limine entry
 #    (selected with the Boot Loader Interface's one-shot entry, as
 #    "systemctl reboot --boot-loader-entry" would) and checks it is the
 #    snapshot's content on a tmpfs overlay, with Secure Boot on where the
@@ -58,14 +70,16 @@ for arg in "$@"; do
         --no-tpm) mode=notpm ;;
         --secureboot) mode=secureboot ;;
         --secureboot-later) mode=secureboot-later ;;
+        --desktop) mode=desktop ;;
         --prompt-user) prompt=1 ;;
         --skip-build) build=0 ;;
-        *) echo "usage: $0 [--no-tpm | --secureboot | --secureboot-later] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--no-tpm | --secureboot | --secureboot-later | --desktop] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
     esac
 done
 
 install_timeout="${OSMIUM_INSTALL_TIMEOUT:-2400}"
-boot_timeout="${OSMIUM_BOOT_TIMEOUT:-900}"
+# The desktop boot also tours the apps twice (around a wallpaper change).
+boot_timeout="${OSMIUM_BOOT_TIMEOUT:-$([[ $mode == desktop ]] && echo 2400 || echo 900)}"
 tamper_timeout="${OSMIUM_TAMPER_TIMEOUT:-90}"
 ovmf_code=/usr/share/edk2/x64/OVMF_CODE.4m.fd
 # The blank variable store has no keys enrolled: Setup Mode.
@@ -91,10 +105,15 @@ log "Using $iso"
 
 vm="$repo/work/vm/$mode"
 (( prompt )) && vm+="-prompt"
-rm -rf "$vm"
-mkdir -p "$vm/share" "$vm/tpm"
-truncate -s 24G "$vm/disk.raw"
-cp "$ovmf_vars" "$vm/vars.fd"
+reuse=0
+if [[ ${OSMIUM_REUSE_INSTALL:-0} == 1 && $mode == desktop && -s $vm/user-password ]]; then
+    reuse=1
+else
+    rm -rf "$vm"
+    mkdir -p "$vm/share" "$vm/tpm"
+    truncate -s 24G "$vm/disk.raw"
+    cp "$ovmf_vars" "$vm/vars.fd"
+fi
 
 pids=()
 cleanup() {
@@ -102,15 +121,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# start_swtpm [dir]: TPM state and socket live in dir (default $vm).
+# tpm_sock dir: swtpm's control socket for the TPM state in dir. A unix
+# socket path is limited to 107 bytes, which a deep checkout's work/
+# exceeds, so it lives in the runtime directory under a hash of dir.
+tpm_sock() {
+    printf '%s/osmium-swtpm-%s.sock' "${XDG_RUNTIME_DIR:-/tmp}" "$(printf %s "$1" | md5sum | cut -c1-12)"
+}
+
+# start_swtpm [dir]: TPM state lives in dir (default $vm).
 start_swtpm() {
-    local d="${1:-$vm}"
-    rm -f "$d/swtpm.sock"
+    local d="${1:-$vm}" sock
+    sock="$(tpm_sock "$d")"
+    rm -f "$sock"
     swtpm socket --tpm2 --tpmstate dir="$d/tpm" \
-        --ctrl type=unixio,path="$d/swtpm.sock" --terminate \
+        --ctrl type=unixio,path="$sock" --terminate \
         --log file="$d/swtpm.log" &
     pids+=($!)
-    for _ in $(seq 50); do [[ -S $d/swtpm.sock ]] && return; sleep 0.1; done
+    for _ in $(seq 300); do [[ -S $sock ]] && return; sleep 0.1; done
     die "swtpm did not start"
 }
 
@@ -132,27 +159,48 @@ qemu_base() {
         -drive if=pflash,format=raw,file="$d/vars.fd"
         -drive file="$d/disk.raw",if=virtio,format=raw,discard=unmap
         -netdev user,id=net0 -device virtio-net-pci,netdev=net0
-        -display none -monitor none -no-reboot
+        -monitor none -no-reboot
     )
+    (( ${#gfx[@]} )) || args+=(-display none)
     if (( tpm )); then
-        args+=(-chardev socket,id=chrtpm,path="$d/swtpm.sock"
+        args+=(-chardev socket,id=chrtpm,path="$(tpm_sock "$d")"
                -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
     fi
     printf '%s\n' "${args[@]}"
 }
 
+# The desktop mode's display: a virgl-accelerated virtio GPU rendered on
+# the host's GPU, headless, with QMP for screendumps and keys. Only the
+# installed system's boots use it (gfx is set after the install).
+gfx=()
+desktop_gfx() {
+    local render="${OSMIUM_RENDER_NODE:-$(ls /dev/dri/renderD* 2>/dev/null | head -n1)}"
+    [[ -n $render ]] || die "--desktop needs a host render node (/dev/dri/renderD*) for virgl"
+    gfx=(-device virtio-vga-gl,xres=1920,yres=1080 -display egl-headless,rendernode="$render",gl=core
+         -qmp unix:"$vm/qmp.sock",server=on,wait=off -vnc unix:"$vm/vnc.sock")
+}
+
+# The user's password, and the one the first boot changes it to (and back)
+# with homectl passwd. A reused disk keeps the ones from its install.
+if (( reuse )); then
+    password="$(cat "$vm/user-password")"
+    new_password="$(cat "$vm/user-new-password" 2>/dev/null || openssl rand -hex 12)"
+else
+    password="$(openssl rand -hex 12)"
+    new_password="$(openssl rand -hex 12)"
+    echo "$password" > "$vm/user-password"
+    echo "$new_password" > "$vm/user-new-password"
+fi
+real_name="Osmium Test"
+
 # ---- Phase 1: unattended install from the ISO ----
+phase1() {
 if [[ ${OSMIUM_TEST_INSTALLER:-0} == 1 ]]; then
     log "Using a fresh installer build instead of the ISO's (OSMIUM_TEST_INSTALLER=1)"
     (cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$vm/share/osmium-install" ./cmd/osmium-install)
 fi
-# The user's password, and the one the first boot changes it to (and back)
-# with homectl passwd. They must never show up in the install log, the
-# 9p results, the live system's journal or the installed disk.
-password="$(openssl rand -hex 12)"
-new_password="$(openssl rand -hex 12)"
-echo "$password" > "$vm/user-password"
-real_name="Osmium Test"
+# The passwords must never show up in the install log, the 9p results,
+# the live system's journal or the installed disk.
 # The answers file holds the password, so it stays out of the 9p share.
 # With --prompt-user it has no account: the first boot asks for it.
 account=""
@@ -222,6 +270,12 @@ if (( ! tpm )); then
     # btrfs compression (the first boot greps the files themselves).
     no_password_in "the raw installed disk image" "$vm/disk.raw"
 fi
+}
+if (( reuse )); then
+    log "Reusing the installed disk in $vm (OSMIUM_REUSE_INSTALL=1)"
+else
+    phase1
+fi
 
 # ---- Phase 2: first boot of the installed disk ----
 
@@ -233,8 +287,8 @@ boot_installed() {
     shift 2
     (( tpm )) && start_swtpm
     log "$phase (cap ${boot_timeout}s, serial log $vm/$name.log)"
-    rm -f "$vm/serial.sock"
-    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" \
+    rm -f "$vm/serial.sock" "$vm/qmp.sock" "$vm/vnc.sock"
+    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${gfx[@]}" \
         -serial unix:"$vm/serial.sock",server=on,wait=off &
     local qemu_pid=$!
     pids+=($qemu_pid)
@@ -262,8 +316,21 @@ else
     first+=(--real-name "$real_name")
 fi
 [[ $mode == secureboot-later ]] && first+=(--enroll-secureboot)
+if [[ $mode == desktop ]]; then
+    desktop_gfx
+    mapfile -t base < <(qemu_base)
+    rm -rf "$vm/shots"
+    mkdir -p "$vm/shots"
+    first=(--desktop "$vm/qmp.sock" --shots "$vm/shots")
+    (( reuse )) && first+=(--greeter-remembered)
+fi
 boot_installed "Phase 2: first boot" boot-serial "${first[@]}" ||
     { log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"; exit 1; }
+if [[ $mode == desktop ]]; then
+    log "Screendumps: $(echo "$vm"/shots/*.png)"
+    log "vm-test ($mode): PASS"
+    exit 0
+fi
 
 # The last regular boot leaves a marker on / and sets Limine's one-shot
 # entry to the newest snapshot.
@@ -323,12 +390,14 @@ tamper() {
     start_swtpm "$d"
     mapfile -t tbase < <(qemu_base "$d")
     log "Phase 4: tampered $file must not boot (cap ${tamper_timeout}s)"
+    local qmp="${XDG_RUNTIME_DIR:-/tmp}/osmium-qmp-$(printf %s "$d" | md5sum | cut -c1-12).sock"
+    rm -f "$qmp"
     timeout "$tamper_timeout" qemu-system-x86_64 "${tbase[@]}" \
-        -qmp unix:"$d/qmp.sock",server=on,wait=off -serial file:"$d/serial.log" &
+        -qmp unix:"$qmp",server=on,wait=off -serial file:"$d/serial.log" &
     local qemu_pid=$!
     pids+=($qemu_pid)
     sleep $(( tamper_timeout - 15 ))
-    python3 -I - "$d/qmp.sock" "$d/screen.ppm" <<'PY' || true
+    python3 -I - "$qmp" "$d/screen.ppm" <<'PY' || true
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])

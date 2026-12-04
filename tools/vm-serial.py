@@ -15,6 +15,7 @@ import argparse
 import codecs
 import json
 import re
+import os
 import socket
 import sys
 import time
@@ -413,6 +414,426 @@ def check_no_password(s, sudo, passwords):
                  "GREP-RC=1" in out, out)
 
 
+def busy(png):
+    """True if the screendump shows more than a blank or text-mode screen:
+    many distinct colours (a wallpaper, a rendered UI)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return True
+    with Image.open(png) as im:
+        colours = im.convert("RGB").resize((320, 200)).getcolors(maxcolors=100000)
+    return colours is None or len(colours) > 200
+
+
+def same_screen(a, b):
+    """True if two screendumps look alike (the clock may have ticked)."""
+    from PIL import Image, ImageChops
+    with Image.open(a) as ia, Image.open(b) as ib:
+        diff = ImageChops.difference(ia.convert("L").resize((192, 108)), ib.convert("L").resize((192, 108)))
+        return sum(diff.getdata()) / (192 * 108) < 6
+
+
+def shot(q, shots, name):
+    path = f"{shots}/{name}.png"
+    q.screendump(path)
+    print(f"screendump: {path}")
+    return path
+
+
+def greeter_login(s, q, shots, user, password, remembered=False, timeout=300):
+    """Wait for DMS's greeter to draw, then log in through it with the
+    keyboard, as a person would."""
+    from qmp import char_combo
+    deadline = time.monotonic() + timeout
+    while True:
+        p = shot(q, shots, "greeter")
+        if busy(p):
+            break
+        if time.monotonic() > deadline:
+            return check("the greeter is on screen", False, "the screen stayed blank")
+        time.sleep(5)
+    # Let it finish its intro animation and focus its input.
+    time.sleep(10)
+    shot(q, shots, "greeter")
+    check("the greeter is on screen", True)
+
+    def typ(text):
+        for c in text:
+            q.keys(char_combo(c))
+            time.sleep(0.08)
+    # After a login the greeter remembers the user and asks for the
+    # password straight away.
+    if not remembered:
+        typ(user)
+        q.keys("ret")
+        time.sleep(3)
+        shot(q, shots, "greeter-user")
+    before = shot(q, shots, "greeter-password")
+    for attempt in range(3):
+        typ(password)
+        q.keys("ret")
+        # Logged in once the screen stops looking like the password prompt
+        # (a key the busy greeter drops fails the login and clears the field).
+        for _ in range(12):
+            time.sleep(5)
+            if not same_screen(before, shot(q, shots, "after-password")):
+                return True
+        print(f"the greeter still asks for the password (attempt {attempt + 1})")
+    return True
+
+
+THEMED_FILES = {
+    "GTK 3 (DMS's adw-gtk3 copy)": "~/.local/share/themes/adw-gtk3-dark/gtk-3.0/gtk-dark.css",
+    "GTK 4 (dank-colors.css)": "~/.config/gtk-4.0/dank-colors.css",
+    "Qt (qt6ct matugen.conf)": "~/.config/qt6ct/colors/matugen.conf",
+    "Ghostty (dankcolors)": "~/.config/ghostty/themes/dankcolors",
+    "Hyprland borders (dms/colors.lua)": "~/.config/hypr/dms/colors.lua",
+    "Firefox (system theme: GTK 3)": "~/.local/share/themes/adw-gtk3-dark/gtk-3.0/gtk.css",
+    "the greeter (its slot for this user)": "/var/cache/dms-greeter/users/$(id -un)/colors.json",
+}
+
+
+def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
+    """One look across the desktop: the shell and every kind of app take
+    their colours from DMS's matugen palette. Screendumps of each, then the
+    wallpaper changes to one of another hue and everything is shown again,
+    then the greeter after logging out."""
+    from qmp import char_combo
+    ok = True
+
+    def typ(text):
+        for c in text:
+            q.keys(char_combo(c))
+            time.sleep(0.08)
+
+    def clients():
+        return s.run(f"{hypr} clients | grep -E '^\\s*class:' ")[1]
+
+    def close_all():
+        for _ in range(8):
+            if "class:" not in clients():
+                return
+            q.keys("meta_l-q")
+            time.sleep(1.5)
+        # Something asked a question (unsaved changes): end it.
+        s.run(f"{hypr} clients -j | jq -r '.[].pid' | xargs -r kill")
+        time.sleep(2)
+
+    def app(cmd, cls, name, wait=40):
+        # As the launcher starts apps: in the user manager, with the
+        # session environment Hyprland exported to it.
+        unit = f"osmium-tour-{name}-{int(time.time())}"
+        s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} {cmd}")
+        out = ""
+        for _ in range(wait // 2):
+            time.sleep(2)
+            out = clients()
+            if cls in out:
+                break
+        time.sleep(3)
+        shot(q, shots, name)
+        if cls not in out:
+            print(f"clients:\n{out.strip()}")
+            print(s.run(f"journalctl --user -u {unit} -n 30 --no-pager -o cat")[1].strip())
+        return cls in out
+
+    def sums():
+        cmd = "; ".join(f"echo \"{k}=$(md5sum < {v} 2>/dev/null | cut -c1-12)\"" for k, v in THEMED_FILES.items())
+        return dict(l.split("=", 1) for l in s.run(cmd)[1].splitlines() if "=" in l)
+
+    # The theming DMS's "Apply GTK/Qt colors" buttons would set up is in
+    # place without anyone pressing them.
+    rc, out = s.run("cat ~/.local/share/themes/adw-gtk3-dark/.dms-copy; grep -c 'BEGIN DMS OVERRIDE' ~/.local/share/themes/adw-gtk3-dark/gtk-3.0/gtk-dark.css; "
+                    "grep -c dank-colors ~/.config/gtk-4.0/gtk.css; grep color_scheme_path ~/.config/qt6ct/qt6ct.conf")
+    print(out.strip())
+    ok &= check("GTK 3: DMS's adw-gtk3 copy exists and carries the matugen colours",
+                "sha256=" in out and re.search(r"^[1-9]", out.split("sha256=")[-1].split("\n", 1)[-1].strip(), re.M) is not None, out)
+    ok &= check("Qt: qt6ct reads DMS's matugen palette", "qt6ct/colors/matugen.conf" in out, out)
+    rc, out = s.run("for k in gtk-theme icon-theme cursor-theme cursor-size color-scheme font-name monospace-font-name; do "
+                    "echo $k=$(gsettings get org.gnome.desktop.interface $k); done; gsettings get org.gnome.desktop.wm.preferences button-layout")
+    print(out.strip())
+    ok &= check("GTK settings: adw-gtk3-dark, dark, Adwaita icons and cursor 24, Noto Sans and JetBrains Mono",
+                all(x in out for x in ["gtk-theme='adw-gtk3-dark'", "color-scheme='prefer-dark'", "icon-theme='Adwaita'",
+                                       "cursor-theme='Adwaita'", "cursor-size=24", "Noto Sans", "JetBrainsMono"]), out)
+    rc, out = s.run(f"{env} busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop "
+                    "org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme")
+    ok &= check("the portal tells apps to be dark (color-scheme 1)", re.search(r"u 1\b", out) is not None, out)
+    rc, out = s.run("id -nG")
+    ok &= check("the user is in the greeter group (publishes the theme to the login screen)", "greeter" in out.split(), out)
+    rc, out = s.run("pacman -Q gtk4 libadwaita gnome-text-editor adwaita-icon-theme nautilus; "
+                    "grep -nE 'accent|window_bg_color|headerbar_bg|view_bg' ~/.config/gtk-4.0/dank-colors.css | head -n 20; "
+                    "cat ~/.config/gtk-4.0/gtk.css; gsettings get org.gnome.desktop.interface accent-color; "
+                    "gsettings list-recursively org.gnome.TextEditor | grep -E 'recolor|style-scheme|font'; "
+                    "ls /usr/share/icons/Adwaita/scalable/places/ | grep -c folder; grep -lE 'accent' /usr/share/icons/Adwaita/scalable/places/folder*.svg | head -n 3; "
+                    "systemctl --user show-environment | grep -E 'GTK|DMS|QT|LIBGL'; "
+                    "grep -raoE '.{0,300}(DMS_ENABLE_GTK_REFRESH|gtk-theme-name|reduced-motion|enable-animations).{0,300}' /usr/bin/dms /usr/share/quickshell 2>/dev/null | tr -s ' ' | head -c 3000")
+    print("gtk details:\n" + out.strip())
+    rc, out = s.run("pacman -Q firefox; bsdtar -xOf /usr/lib/firefox/browser/omni.ja defaults/preferences/firefox.js 2>/dev/null | grep -nE 'native-theme|toolbar-theme'; "
+                    "bsdtar -xOf /usr/lib/firefox/omni.ja greprefs.js 2>/dev/null | grep -nE 'native-theme'; grep -aoE 'browser\\.theme\\.native[a-z-]*' /usr/lib/firefox/libxul.so | sort -u")
+    print("firefox theme prefs:\n" + out.strip())
+    rc, out = s.run(f"{env} timeout 90 dms doctor 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | tail -n 70", 120)
+    print("dms doctor:\n" + out.strip())
+
+    def round_(tag):
+        close_all()
+        q.keys("meta_l-spc")
+        time.sleep(4)
+        shot(q, shots, f"{tag}-launcher")
+        q.keys("esc")
+        time.sleep(2)
+        r = True
+        r &= check(f"{tag}: Nautilus opens", app("nautilus --new-window", "org.gnome.Nautilus", f"{tag}-nautilus"))
+        q.keys("meta_l-q"); time.sleep(2)
+        pdf = s.run("ls /usr/share/cups/data/default-testpage.pdf 2>/dev/null || find /usr/share -name '*.pdf' 2>/dev/null | head -n1")[1].strip().splitlines()
+        pdf = pdf[-1] if pdf else ""
+        r &= check(f"{tag}: Papers opens a PDF", app(f"papers {pdf}", "org.gnome.Papers", f"{tag}-papers"), pdf)
+        q.keys("meta_l-q"); time.sleep(2)
+        r &= check(f"{tag}: Text Editor opens", app("gnome-text-editor /etc/os-release", "org.gnome.TextEditor", f"{tag}-text-editor"))
+        q.keys("meta_l-q"); time.sleep(2)
+        close_all()
+        r &= check(f"{tag}: Qt (qt6ct) opens", app("qt6ct", "qt6ct", f"{tag}-qt6ct"))
+        q.keys("meta_l-q"); time.sleep(2)
+        close_all()
+        r &= check(f"{tag}: Ghostty opens", app("ghostty", "com.mitchellh.ghostty", f"{tag}-ghostty"))
+        typ("ls --color /usr/share\n")
+        time.sleep(2)
+        shot(q, shots, f"{tag}-ghostty")
+        q.keys("meta_l-q"); time.sleep(2)
+        close_all()
+        # A polkit question, as any app would ask it: DMS's agent answers.
+        unit = f"osmium-tour-pkexec-{tag}"
+        s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} pkexec /usr/bin/true")
+        time.sleep(6)
+        shot(q, shots, f"{tag}-polkit")
+        typ(password)
+        q.keys("ret")
+        time.sleep(6)
+        out = s.run(f"journalctl -b --no-pager -o cat -t pkexec | tail -n 3")[1]
+        r &= check(f"{tag}: DMS's polkit agent asked and the password was accepted",
+                   out.count("COMMAND=/usr/bin/true") >= (1 if tag == "blue" else 2), out)
+        r &= check(f"{tag}: Firefox opens", app("firefox", "firefox", f"{tag}-firefox", 90))
+        time.sleep(10)
+        shot(q, shots, f"{tag}-firefox")
+        q.keys("ctrl-o")
+        time.sleep(6)
+        shot(q, shots, f"{tag}-firefox-file-chooser")
+        out = clients()
+        r &= check(f"{tag}: Firefox's file chooser is the portal's GTK one", "xdg-desktop-portal-gtk" in out, out)
+        q.keys("esc"); time.sleep(2)
+        q.keys("ctrl-q"); time.sleep(4)
+        s.run(f"{env} notify-send -a Osmium 'Osmium' 'Notifications come from DMS and wear its colours.'")
+        time.sleep(2)
+        shot(q, shots, f"{tag}-notification")
+        time.sleep(6)
+        s.run(f"{env} dms ipc call lock lock")
+        time.sleep(5)
+        shot(q, shots, f"{tag}-lock")
+        typ(password)
+        q.keys("ret")
+        time.sleep(6)
+        return r
+
+    before = sums()
+    ok &= round_("blue")
+    # Windows already open when the wallpaper changes: GTK 4 (4.22 and
+    # later) and Ghostty restyle in place.
+    close_all()
+    app("nautilus --new-window", "org.gnome.Nautilus", "live-before")
+    app("ghostty", "com.mitchellh.ghostty", "live-before")
+    rc, out = s.run(f"{env} dms ipc call wallpaper set /usr/share/backgrounds/osmium/osmium-ember.jpg")
+    print(out.strip())
+    time.sleep(25)  # matugen, the templates, the GTK patch, the greeter slot
+    shot(q, shots, "live-after")
+    after = sums()
+    print(f"palette files before: {before}\npalette files after:  {after}")
+    for k in THEMED_FILES:
+        ok &= check(f"wallpaper change: {k} took the new palette", before.get(k) and after.get(k) and before[k] != after[k], f"{before.get(k)} -> {after.get(k)}")
+    ok &= round_("ember")
+
+    # Log out: the greeter now shows this user's wallpaper and palette.
+    rc, out = s.run("loginctl list-sessions --no-legend | awk '$3==\"" + user + "\" && $4==\"seat0\" {print $1}'")
+    sid = out.strip().splitlines()[-1] if out.strip() else ""
+    if sid:
+        s.run(f"loginctl terminate-session {sid}")
+        time.sleep(25)
+        shot(q, shots, "greeter-after-logout")
+        out = s.run("cat /var/cache/dms-greeter/.local/state/memory.json")[1]
+        ok &= check("the greeter remembers the user (and so shows their palette)",
+                    f'"lastSuccessfulUser": "{user}"' in out, out)
+    return ok
+
+
+def check_desktop(s, sudo, q, shots, user, password):
+    """The graphical session: Hyprland and DMS run for the user in the homed
+    home, the keyring is unlocked, portals, PipeWire, fonts, printing."""
+    ok = True
+    uid = s.run(f"id -u {user}")[1].strip().splitlines()[-1]
+    env = f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"
+    for _ in range(60):
+        rc, out = s.run("loginctl list-sessions --no-legend; loginctl show-session -p Type -p Desktop -p Service -p TTY $(loginctl list-sessions --no-legend | awk '$3==\"" + user + "\" {print $1}')")
+        if "Type=wayland" in out:
+            break
+        time.sleep(3)
+    print(out.strip())
+    ok &= check("greetd started a Wayland session for the user", "Type=wayland" in out and "Service=greetd" in out, out)
+    rc, out = s.run(f"pgrep -u {user} -a Hyprland; pgrep -u {user} -af 'dms run|quickshell|qs '")
+    print(out.strip())
+    ok &= check("Hyprland runs as the user", re.search(r"\bHyprland\b", out) is not None, out)
+    for _ in range(40):
+        rc, out = s.run(f"{env} systemctl --user is-active dms.service")
+        if out.strip().endswith("active") and "inactive" not in out:
+            break
+        time.sleep(3)
+    ok &= check("DankMaterialShell (dms.service) is active", out.strip().endswith("active") and "inactive" not in out, out)
+    hypr = f"{env} HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/{uid}/hypr | head -n1) hyprctl"
+    rc, out = s.run(f"{hypr} version | head -n3; {hypr} monitors | head -n3; {hypr} configerrors")
+    print(out.strip())
+    ok &= check("hyprctl reaches the user's Hyprland", rc == 0 and "Hyprland" in out and "Monitor" in out, out)
+    ok &= check("Hyprland reports no config errors", "rror" not in out.split("Monitor", 1)[-1].split("\n", 3)[-1] or "no errors" in out.lower(), out)
+    rc, out = s.run(f"{hypr} layers | grep -c 'namespace: dms' ; {hypr} layers | grep -o 'namespace: [a-z:-]*' | sort -u | head -20")
+    print(out.strip())
+    ok &= check("DMS draws its bar and wallpaper (layer surfaces)", re.search(r"namespace: dms", out) is not None, out)
+
+    rc, out = s.run(f"homectl inspect {user} --no-pager | grep -E 'State|Storage'; findmnt -no SOURCE,FSTYPE /home/{user}")
+    ok &= check("the home is the homed LUKS home, active", "luks" in out and "/dev/mapper/home-" in out and "active" in out, out)
+
+    rc, out = s.run(f"{env} timeout 30 sh -c 'printf osmium-secret | secret-tool store --label=osmium-test osmium test && secret-tool lookup osmium test'")
+    print(out.strip())
+    ok &= check("gnome-keyring is unlocked: secret-tool stores and reads a secret without a prompt", rc == 0 and "osmium-secret" in out, out)
+    rc, out = s.run(f"{env} busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked")
+    ok &= check("the login keyring is unlocked", "false" in out, out)
+
+    rc, out = s.run(f"{env} timeout 30 busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop "
+                    "org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme; "
+                    f"sleep 2; {env} systemctl --user is-active xdg-desktop-portal.service xdg-desktop-portal-hyprland.service xdg-desktop-portal-gtk.service")
+    print(out.strip())
+    ok &= check("portals are up (xdg-desktop-portal, -hyprland, -gtk)", out.strip().split()[-3:] == ["active"] * 3, out)
+    rc, out = s.run(f"{env} systemctl --user is-active pipewire.service pipewire-pulse.service wireplumber.service; {env} timeout 10 wpctl status | head -n 12")
+    print(out.strip())
+    ok &= check("PipeWire, pipewire-pulse and WirePlumber run", out.split()[:3] == ["active"] * 3, out)
+
+    rc, out = s.run("fc-match emoji; fc-match 'sans-serif:charset=1f600'; fc-match monospace; fc-match sans-serif")
+    print(out.strip())
+    lines = out.strip().splitlines()
+    ok &= check("fonts: emoji resolves to Noto Color Emoji, also as the sans-serif fallback",
+                len(lines) >= 4 and "Noto Color Emoji" in lines[-4] and "Noto Color Emoji" in lines[-3], out)
+    ok &= check("fonts: monospace is JetBrains Mono Nerd Font, sans-serif Noto Sans",
+                "JetBrains" in lines[-2] and "Noto Sans" in lines[-1], out)
+
+    # bluetooth.service only starts with an adapter (the VM has none), so
+    # it is checked for being enabled.
+    rc, out = s.run("systemctl is-active cups.socket avahi-daemon.service power-profiles-daemon.service greetd.service; "
+                    "systemctl is-enabled cups-browsed.service bluetooth.service; systemctl get-default")
+    print(out.strip())
+    ok &= check("cups (socket), avahi, power-profiles-daemon and greetd are up, cups-browsed and bluetooth enabled; graphical.target is the default",
+                out.split()[:6] == ["active"] * 4 + ["enabled"] * 2 and "graphical.target" in out, out)
+    rc, out = s.run("grep -E 'pam_gnome_keyring' /etc/pam.d/greetd /etc/pam.d/passwd; grep '^hosts:' /etc/nsswitch.conf")
+    ok &= check("PAM and nsswitch migrations applied", out.count("pam_gnome_keyring") == 3 and "mdns_minimal" in out, out)
+    rc, out = s.run("echo \"installed: $(pacman -Qq | wc -l) packages, $(du -sh --exclude=/home /usr /etc /var 2>/dev/null | awk '{print $1}' | paste -sd+) (usr+etc+var), "
+                    "$(LC_ALL=C pacman -Qi | awk '/^Installed Size/ {s+=$4*($5==\"KiB\"?1/1024:($5==\"GiB\"?1024:1))} END {printf \"%.0f MiB\", s}') by pacman\"")
+    print(out.strip().splitlines()[-1] if out.strip() else out)
+    rc, out = s.run("cat /var/lib/osmium/presets")
+    ok &= check("the preset hook recorded Osmium's rules", "system enable greetd.service" in out and "user enable dms.service" in out, out)
+    rc, out = s.run(f"ls -la ~/.config/hypr ~/.config/hypr/osmium/ && readlink ~/.config/hypr/osmium")
+    ok &= check("the user's Hyprland config was seeded and links to Osmium's defaults",
+                "/usr/share/osmium/hypr" in out and "hyprland.lua" in out, out)
+
+    # Apps, through the keybindings.
+    def press(combo, name, wait=12):
+        q.keys(combo)
+        time.sleep(wait)
+        return shot(q, shots, name)
+    shot(q, shots, "desktop")
+    # Ghostty needs OpenGL 4.3, which virgl does not offer on every host
+    # (not over NVIDIA's driver: the context fails with BadMatch and no
+    # window opens). If a trial run shows that, apps started from now on
+    # render OpenGL in software; Hyprland and DMS keep the GPU. Real
+    # hardware needs none of this.
+    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 30 ghostty --gtk-single-instance=false 2>&1 | grep -E 'BadMatch|loaded OpenGL' | tail -n 5", 90)
+    print(out.strip())
+    if "BadMatch" in out:
+        print("virgl offers no OpenGL 4.3 here: apps render in software")
+        s.run(f"{env} systemctl --user set-environment LIBGL_ALWAYS_SOFTWARE=1; "
+              f"{env} dbus-update-activation-environment --systemd LIBGL_ALWAYS_SOFTWARE=1")
+    q.keys("meta_l-ret")
+    for _ in range(20):  # the first start builds font caches
+        time.sleep(3)
+        rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+        if "com.mitchellh.ghostty" in out:
+            break
+    time.sleep(3)
+    shot(q, shots, "terminal")
+    ok &= check("Super+Return opens Ghostty", "com.mitchellh.ghostty" in out, out)
+    if "com.mitchellh.ghostty" not in out:
+        print(s.run("journalctl --user -b -n 400 --no-pager -o short | grep -iE 'ghostty|egl|opengl' | tail -n 30")[1].strip())
+    press("meta_l-e", "nautilus", 15)
+    rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+    print(out.strip())
+    ok &= check("Super+E opens Nautilus", "org.gnome.Nautilus" in out, out)
+    press("meta_l-spc", "launcher", 5)
+    q.keys("esc")
+    time.sleep(2)
+    press("meta_l-k", "keybinds", 5)
+    q.keys("esc")
+    time.sleep(1)
+
+    rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
+    count = re.search(r"(\d+)\s*$", out)
+    ok &= check("no failed user units", count is not None and count.group(1) == "0", out)
+    if os.environ.get("OSMIUM_HOLD"):
+        hold(s, q, shots, lambda: ux_tour(s, sudo, q, shots, user, password, uid, env, hypr))
+    else:
+        ok &= ux_tour(s, sudo, q, shots, user, password, uid, env, hypr)
+    return ok
+
+
+def hold(s, q, shots, tour):
+    """OSMIUM_HOLD=1: keep the logged-in desktop up for debugging. Write a
+    command to <vm>/hold.cmd; its output appears in <vm>/hold.out. Shell
+    lines run on the serial console as the user; "!shot NAME", "!keys
+    COMBO", "!type TEXT", "!tour" and "!quit" drive the rest. Ends after
+    "!quit" or 40 idle minutes."""
+    from qmp import char_combo
+    vm = os.path.dirname(os.path.abspath(shots))
+    cmdf, outf = os.path.join(vm, "hold.cmd"), os.path.join(vm, "hold.out")
+    print(f"holding: write commands to {cmdf}", flush=True)
+    idle = time.monotonic()
+    while time.monotonic() - idle < 2400:
+        if not os.path.exists(cmdf):
+            time.sleep(1)
+            continue
+        cmd = open(cmdf).read().strip()
+        os.unlink(cmdf)
+        idle = time.monotonic()
+        out = ""
+        try:
+            if cmd == "!quit":
+                with open(outf, "w") as f:
+                    f.write("bye")
+                break
+            elif cmd.startswith("!shot "):
+                out = shot(q, shots, cmd.split(None, 1)[1])
+            elif cmd.startswith("!keys "):
+                for k in cmd.split()[1:]:
+                    q.keys(k)
+                    time.sleep(0.3)
+            elif cmd.startswith("!type "):
+                for c in cmd.split(" ", 1)[1]:
+                    q.keys(char_combo(c))
+                    time.sleep(0.08)
+            elif cmd == "!tour":
+                out = f"tour ok={tour()}"
+            else:
+                rc, out = s.run(cmd, 600)
+                out = f"{out}\n[rc={rc}]"
+        except Exception as e:  # noqa: BLE001
+            out = f"error: {e!r}"
+        with open(outf + ".new", "w") as f:
+            f.write(str(out))
+        os.replace(outf + ".new", outf)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True)
@@ -438,10 +859,19 @@ def main():
                     help="finish by setting Limine's one-shot entry to the newest snapshot; write its number to FILE")
     ap.add_argument("--snapshot-boot", type=int, metavar="N",
                     help="this boot is snapshot N: check that instead of the full set")
+    ap.add_argument("--desktop", metavar="QMP_SOCKET",
+                    help="log in through the graphical greeter (keys over QMP) and check the desktop")
+    ap.add_argument("--shots", help="directory for the desktop screendumps")
+    ap.add_argument("--greeter-remembered", action="store_true",
+                    help="someone logged in through the greeter before: it asks only for the password")
     args = ap.parse_args()
 
     s = Serial(args.socket, args.log)
     ok = True
+    q = None
+    if args.desktop:
+        from qmp import QMP
+        q = QMP(args.desktop)
 
     if args.prompt_user:
         # The prompts the user sees at first boot: name, then password twice.
@@ -479,6 +909,13 @@ def main():
         return 1
     check("boots to a login prompt without asking for a password", True)
 
+    if q:
+        # The graphical login comes first, so it is what unlocks the home.
+        if not greeter_login(s, q, args.shots, args.user, args.password, args.greeter_remembered):
+            return 1
+        time.sleep(30)
+        shot(q, args.shots, "after-login")
+
     # Let the console settle (homed-firstboot and boot messages), then log in.
     time.sleep(3)
     s.line("")
@@ -494,6 +931,8 @@ def main():
     check(f"console login as {args.user}", True)
     s.line("export TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat; stty -echo")
     time.sleep(1)
+    if q and os.environ.get("OSMIUM_HOLD") == "early":
+        hold(s, q, args.shots, lambda: None)
 
     rc, out = s.run("whoami")
     ok &= check("shell runs as the homed user", rc == 0 and args.user in out, out)
@@ -505,7 +944,7 @@ def main():
     ok &= check("home is active", re.search(r"State:\s*active", out) is not None, out)
     ok &= check("home file system is btrfs", re.search(r"File System:\s*btrfs", out) is not None, out)
     ok &= check("home has online discard", re.search(r"(LUKS Discard|Discard):\s*online=yes", out) is not None, out)
-    ok &= check("user is in wheel", re.search(r"Aux\. Groups:\s*wheel", out) is not None, out)
+    ok &= check("user is in wheel", re.search(r"Aux\. Groups:[^:]*\bwheel\b", out) is not None, out)
     ok &= check(f"home image is /home/{args.user}.home",
                 re.search(rf"Image Path:\s*/home/{re.escape(args.user)}\.home\s*$", out, re.M) is not None, out)
     ok &= check("the record is signed by a key this system trusts", re.search(r"Local Sig\.:\s*yes", out) is not None, out)
@@ -574,8 +1013,11 @@ def main():
     if args.encrypted:
         ok &= check_crypttab(s, sudo)
     ok &= check_boot_chain(s, sudo)
-    ok &= check_snapper(s, sudo, args.first_boot)
+    # The desktop mode's only boot is the first one too.
+    ok &= check_snapper(s, sudo, args.first_boot or q is not None)
     ok &= check_migrations(s, sudo)
+    if q:
+        ok &= check_desktop(s, sudo, q, args.shots, args.user, args.password)
     if args.first_boot:
         ok &= check_repo(s, sudo, args.key)
         ok &= check_kernel_update(s, sudo)

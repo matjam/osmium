@@ -1,0 +1,33 @@
+# Built by tools/build-packages, which sets pkgver from git and supplies
+# the source tarball (git archive of the commit being built).
+pkgname=osmium-apps
+pkgver=0
+pkgrel=1
+pkgdesc='Osmium applications: terminal, browser, files, viewers, utilities, printing, Flatpak, firmware updates'
+arch=(any)
+license=('LicenseRef-Osmium')
+options=(!debug)
+depends=(
+  osmium-desktop
+
+  ghostty firefox
+  # Files: Nautilus with network, phone and camera mounts, and thumbnails
+  # (images through glycin, which loupe brings; video through
+  # ffmpegthumbnailer; PDFs through papers).
+  nautilus gvfs gvfs-mtp gvfs-smb gvfs-gphoto2 gvfs-afc ffmpegthumbnailer
+  papers loupe showtime file-roller gnome-text-editor gnome-calculator gnome-disk-utility
+
+  # Printing: CUPS, printers found on the network (avahi, cups-browsed),
+  # .local names resolved through nss-mdns.
+  cups cups-browsed cups-filters ghostscript system-config-printer
+  avahi nss-mdns
+
+  flatpak fwupd
+)
+source=("osmium-${pkgver}.tar.gz")
+sha256sums=(SKIP)
+
+package() {
+  cd osmium
+  cp -a --no-preserve=ownership packages/osmium-apps/root/. "$pkgdir"/
+}

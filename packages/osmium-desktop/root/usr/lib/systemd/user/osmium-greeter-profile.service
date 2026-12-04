@@ -1,0 +1,6 @@
+[Unit]
+Description=Publish this account's DMS theme to the login screen
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/osmium/greeter-profile

@@ -1,0 +1,3 @@
+-- Your keybinds. DMS's keybind editor (Settings -> Keybinds) writes this
+-- file. Loaded after Osmium's binds: hl.unbind("SUPER + X") frees a key,
+-- hl.bind(...) adds or replaces one.

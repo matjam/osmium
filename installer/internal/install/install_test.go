@@ -354,7 +354,7 @@ func TestInstall(t *testing.T) {
 					t.Errorf("missing command %q", c)
 				}
 			}
-			if !fr.has("pacstrap -K " + target + " osmium-base osmium-boot") {
+			if !fr.has("pacstrap -K " + target + " osmium-base osmium-boot osmium-desktop osmium-apps pipewire-jack") {
 				t.Error("pacstrap not run")
 			}
 			if fr.index("pacstrap") > fr.index("arch-chroot") {

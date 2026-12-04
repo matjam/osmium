@@ -1,0 +1,17 @@
+{
+  "currentThemeName": "dynamic",
+  "fontFamily": "Noto Sans",
+  "monoFontFamily": "JetBrainsMono Nerd Font",
+  "runDmsMatugenTemplates": true,
+  "matugenTemplateGtk": true,
+  "matugenTemplateQt6ct": true,
+  "matugenTemplateQt5ct": true,
+  "matugenTemplateGhostty": true,
+  "matugenTemplateHyprland": true,
+  "matugenTemplateFirefox": true,
+  "matugenTemplateKcolorscheme": true,
+  "hyprlandResizeOnBorder": true,
+  "hyprlandBorderGrabArea": 12,
+  "greeterRememberLastUser": true,
+  "greeterRememberLastSession": true
+}

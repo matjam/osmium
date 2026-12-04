@@ -1,0 +1,11 @@
+# osmium-desktop's per-user services ("systemctl --global preset").
+# DankMaterialShell starts with the graphical session (hyprland-session.target
+# pulls in graphical-session.target, which wants dms.service).
+enable dms.service
+enable pipewire.socket
+enable pipewire-pulse.socket
+enable wireplumber.service
+enable gnome-keyring-daemon.socket
+enable xdg-user-dirs-update.service
+enable osmium-dms-gtk-theme.service
+enable osmium-greeter-profile.path

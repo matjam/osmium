@@ -1,0 +1,10 @@
+-- This machine's monitors. Empty: Hyprland uses each display's preferred
+-- mode and places them automatically. Examples
+-- (https://wiki.hypr.land/configuring/core/monitors/; `hyprctl monitors`
+-- lists the names):
+--
+-- hl.monitor({ output = "DP-1", mode = "2560x1440@144", position = "0x0", scale = 1 })
+-- hl.monitor({ output = "DP-2", mode = "2560x1440@144", position = "2560x0", scale = 1 })
+--
+-- DMS's Settings -> Displays writes dms/outputs.lua instead; this file is
+-- read after it, so what you write here wins.

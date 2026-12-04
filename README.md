@@ -27,8 +27,29 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   under `/usr/lib/systemd`, the homed-firstboot and systemd-firstboot
   drop-ins, the sudoers drop-in, snapper's config template, the mirror
   lists, systemd presets and the `osmium` migration runner.
-- `osmium-desktop`, `osmium-apps` and `osmium-config-*` arrive in
-  milestone 4 as further directories under `packages/`.
+- `osmium-desktop` — the desktop (see "The desktop" below): Hyprland,
+  DankMaterialShell, the greeter, audio, Bluetooth, the keyring, fonts
+  and theming, plus Osmium's Hyprland defaults in `/usr/share/osmium/hypr`
+  and the starting user configuration in `/etc/skel`. (Hyprland's
+  configuration lives here rather than in a separate
+  `osmium-config-hyprland`: it only makes sense together with the shell.)
+- `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
+  and thumbnailers), Papers, Loupe, Showtime, File Roller, Text Editor,
+  Calculator, Disks, CUPS with cups-browsed, avahi and nss-mdns,
+  system-config-printer, Flatpak and fwupd.
+- `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
+  built from upstream's tagged release. It is the one package that is not
+  Osmium's own: Arch's extra carries the shell but not the greeter.
+
+The presets in the packages are applied by the installer
+(`systemctl preset-all`) and after that by osmium-base's pacman hook
+`zz-osmium-presets.hook` (`osmium presets apply`). The hook applies an
+Osmium preset rule the first time it appears on a machine (a new line in
+an Osmium preset file, or the first install), and again whenever a
+transaction installs the unit file the rule names (so `enable cups.socket`
+takes effect when cups arrives later). A rule already applied is not
+applied again on upgrades, so a unit the administrator disabled stays
+disabled. What has been applied is recorded in `/var/lib/osmium/presets`.
 
 Only machine-specific files stay written by the installer: fstab,
 crypttab, hostname, hosts, locale, vconsole, limine.conf, mkinitcpio's
@@ -73,7 +94,9 @@ then export it into `packages/osmium-keyring/osmium.gpg` and
 
 The ISO carries the repository at `/var/lib/osmium/repo`; its
 `pacman.conf` lists `[osmium]` above `[core]`, and the installer
-pacstraps `osmium-base` and `osmium-boot` from it. The installed system
+pacstraps `osmium-base`, `osmium-boot`, `osmium-desktop` and
+`osmium-apps` from it (and their Arch dependencies from Arch's mirrors,
+so installing needs the network). The installed system
 gets a copy of that repository at the same path and an `[osmium]` entry
 whose servers are in `/etc/pacman.d/osmium-mirrorlist` (owned by
 osmium-base): for now `Server = file:///var/lib/osmium/repo`, so
@@ -101,7 +124,169 @@ migrations, shipped as executables named `NNNN-description`:
 
 They run in number order; the first failure stops the run and is retried
 next time. A migration must check before it changes anything and never
-replace a file that is already there.
+replace a file that is already there. Numbers are shared between
+packages: osmium-base uses 0001-0999, osmium-desktop 1001-1999,
+osmium-apps 2001-2999.
+
+## The desktop
+
+The machine boots to `graphical.target` (systemd's default) and greetd
+(`display-manager.service`, enabled by osmium-desktop's preset) shows
+DankMaterialShell's greeter, `dms-greeter`, running under Hyprland on
+tty1. Logging in there goes through `/etc/pam.d/greetd`:
+`pam_systemd_home` (from Arch's `system-auth`) unlocks and mounts the
+systemd-homed LUKS home with the password, and `pam_gnome_keyring`
+unlocks the GNOME keyring's "login" keyring with the same password
+(creating it at the first login). The session is Hyprland
+(`start-hyprland`), which starts `hyprland-session.target`; that pulls in
+`graphical-session.target`, which starts DankMaterialShell
+(`dms.service`, a user unit enabled by preset). DMS is the bar, launcher,
+notifications, control centre (network, Bluetooth, audio, power
+profiles), lock screen, polkit agent, clipboard history, screenshots and
+wallpaper.
+
+greetd's own `/etc/greetd/config.toml` is left alone: osmium-desktop's
+drop-in `greetd.service.d/osmium.conf` points greetd at
+`/usr/share/osmium/greetd/config.toml`. `pam_gnome_keyring` is added to
+`/etc/pam.d/greetd` (auth and session) and `/etc/pam.d/passwd` (password)
+by system migration `1001-pam-gnome-keyring`, which edits those files in
+place and only adds what is missing.
+
+**Changing your password:** use `passwd`. It changes the homed password
+(through `pam_systemd_home`) and the keyring's password together.
+`homectl passwd` bypasses PAM, so the keyring keeps the old password and
+asks for it at the next login; unlock it once with the old password and
+change it in Seahorse (or `secret-tool`-aware apps), or delete
+`~/.local/share/keyrings/login.keyring` (losing what it stores) to start a new one, or change its password with Seahorse if you install it.
+
+#### One look: everything follows the wallpaper
+
+There is one colour source: DMS runs matugen on the wallpaper (the
+"dynamic" theme) and its templates write the palette for each toolkit,
+following DMS's application theming guide with nothing for the user to
+press:
+
+| What | How it gets the palette |
+|---|---|
+| DMS (bar, launcher, notifications, OSDs, polkit, lock screen) | DMS's own theme |
+| Hyprland borders | `~/.config/hypr/dms/colors.lua`; rounding and gaps from DMS's `dms/layout.lua` (its corner radius) |
+| GTK 3 (and Firefox) | DMS's patched copy of adw-gtk3 in `~/.local/share/themes`, made at login by `osmium-dms-gtk-theme.service` the way DMS's "Apply GTK colors" does; DMS re-patches it on every theme change and GTK 3 apps follow live |
+| GTK 4 and libadwaita | `~/.config/gtk-4.0/dank-colors.css`, imported by `gtk.css`, accent included. Open windows follow live: DMS nudges GTK 4.22+ to reload (a brief reduced-motion toggle) because `dms.service` runs with `DMS_ENABLE_GTK_REFRESH=1` (Osmium's drop-in); without it they keep the old colours until restarted. Text Editor's `recolor-window` is off (`90_osmium-apps.gschema.override`) so its header bar wears the palette too; its text area keeps the editor's style scheme |
+| Qt 6 | qt6ct (`QT_QPA_PLATFORMTHEME` and `QT_QPA_PLATFORMTHEME_QT6`), reading DMS's `~/.config/qt6ct/colors/matugen.conf`; running Qt apps pick a change up when restarted |
+| Ghostty | the `dankcolors` theme, live |
+| Firefox | its built-in system theme: dark from the portal, and with `widget.gtk.libadwaita-colors.enabled` off it reads the GTK 3 theme, so the tab strip takes the palette's header bar colour. The toolbar and Firefox's own accent stay Firefox's (no add-on, nothing downloaded). File chooser through the portal (`/usr/lib/firefox/browser/defaults/preferences/osmium.js`) |
+| The greeter | each account's theme is published to the greeter's per-user slot (`osmium-greeter-profile.path`), so the login screen shows the last user's wallpaper and palette. Osmium's dux-greeter build also lists homed's UID range (60001-60513), which upstream's user list leaves out |
+
+Dark everywhere: `color-scheme` is `prefer-dark` (DMS keeps it in step
+with its own light/dark mode), which xdg-desktop-portal-gtk hands to
+Firefox, libadwaita and Electron apps. One icon theme (Adwaita), one
+cursor (Adwaita, 24 px: gsettings, `XCURSOR_*`/`HYPRCURSOR_SIZE`), one UI
+font (Noto Sans 11) and one monospace font (JetBrainsMono Nerd Font 11)
+for GTK, Qt, Ghostty and DMS. Window buttons are hidden
+(`button-layout ':'`): windows close with Super+Q and Hyprland draws the
+borders and rounding. Every app uses the same GTK file chooser, through
+xdg-desktop-portal.
+
+Folder icons stay Adwaita blue whatever the palette: Adwaita's full-colour
+folders do not follow the accent, and the themes whose folders can be
+recoloured (Papirus with papirus-folders, from the AUR) offer a fixed set of
+swatches, not the wallpaper's colour. Qt 5: no Qt 5 app is installed
+(qt5-wayland is there for ones you add), so there is no qt5ct; DMS writes a
+qt5ct palette anyway if you install it.
+
+Known gap: `homectl passwd` changes the account (and home) password but not
+the GNOME keyring's. The login no longer unlocks the keyring, so apps that
+keep secrets there ask for the old password. Delete
+`~/.local/share/keyrings/login.keyring` (losing what it stores) to start a
+new one, or change its password with Seahorse if you install it. A proper
+fix is for later.
+
+Two wallpapers ship, `/usr/share/backgrounds/osmium/osmium.jpg` (the
+default, blue-grey) and `osmium-ember.jpg` (copper), both generated by
+`tools/make-wallpaper` under Osmium's licence.
+Fonts: Noto (with CJK and emoji), JetBrains Mono, Fira Code, Hack and
+Cascadia Code Nerd Fonts and the Nerd Font symbols;
+`/usr/share/fontconfig/conf.avail/75-osmium-fonts.conf` (enabled the Arch
+way, by a link in `conf.default`) makes Noto Color Emoji the emoji
+fallback of every generic family and JetBrains Mono the monospace font.
+
+### How your desktop configuration is layered
+
+Hyprland 0.57 reads only Lua (`~/.config/hypr/hyprland.lua`). A new
+account gets, from `/etc/skel` (and accounts older than osmium-desktop
+from user migration `1001-desktop-config`, which copies only what is
+missing):
+
+    ~/.config/hypr/hyprland.lua    yours: requires the layers below, then your own settings
+    ~/.config/hypr/osmium -> /usr/share/osmium/hypr
+                                   Osmium's defaults (defaults.lua, rules.lua, binds.lua),
+                                   updated with osmium-desktop; never edit
+    ~/.config/hypr/dms/*.lua       written by DMS's settings (colours, gaps, cursor,
+                                   input, window rules, displays, keybind editor)
+    ~/.config/hypr/monitors.lua    this machine's monitors; empty = auto-detect
+    ~/.config/dms/settings.json    DMS settings (starts with the dynamic, wallpaper-based theme)
+    ~/.config/ghostty/config       Ghostty: the DMS colours, JetBrains Mono Nerd Font
+    ~/.config/gtk-4.0/gtk.css      imports DMS's colours (GTK 3 uses DMS's adw-gtk3 copy)
+    ~/.config/qt6ct/qt6ct.conf     DMS's Qt palette (written by the migration)
+
+`hyprland.lua` loads Osmium's defaults first, then DMS's files, then
+`monitors.lua`; whatever you add at the end wins. To change a default,
+set it again at the end (`hl.config({ general = { gaps_out = 16 } })`);
+to change a key, `hl.unbind("SUPER + B")` then `hl.bind(...)`, or use
+DMS's keybind editor. To stop following Osmium's defaults entirely,
+replace the `osmium` link with a copy. GTK and GNOME defaults (adw-gtk3
+dark, Adwaita icons and cursor, Noto Sans, JetBrains Mono) come from
+`/usr/share/glib-2.0/schemas/90_osmium-desktop.gschema.override`;
+your own `gsettings` win.
+
+Windows tile (dwindle; Super+Alt+Space switches to master/stack).
+Dialogs, file pickers, settings panels and small utilities float centred
+(`rules.lua`); Super+T floats or tiles any window. Super with the left
+mouse button moves a window, with the right button resizes it, and
+floating windows also resize from their borders.
+
+### Keybindings
+
+Super+K (or Super+Shift+/) shows them all in DMS's cheat sheet, which
+reads `binds.lua` and your overrides.
+
+| Keys | Action |
+|---|---|
+| Super+Return | Terminal (Ghostty) |
+| Super+Space | Launcher (apps, files, calculator, emoji) |
+| Super+E | Files (Nautilus) |
+| Super+B / Super+Shift+B | Firefox / private window |
+| Super+Q | Close window |
+| Super+T | Float / tile window |
+| Super+F / Super+Shift+F | Fullscreen / maximise |
+| Super+P | Pin a floating window to every workspace |
+| Super+C | Centre a floating window |
+| Super+G, Super+Alt+Tab | Group windows as tabs, next tab |
+| Super+J | Toggle split direction (dwindle) |
+| Super+Alt+Space | Switch layout: dwindle / master |
+| Super+Alt+Return | Swap with master |
+| Super+arrows | Move focus |
+| Super+Shift+arrows | Swap window |
+| Super+Ctrl+arrows | Focus monitor |
+| Super+Shift+Ctrl+arrows | Move window to monitor |
+| Super+minus / equal (+Shift) | Narrower / wider (shorter / taller) |
+| Super+1..9, 0 | Workspace 1..10 |
+| Super+Shift+1..9, 0 | Move window to workspace 1..10 |
+| Super+[ / ], Super+scroll | Previous / next workspace |
+| Super+S / Super+Shift+S | Scratchpad / move window there |
+| Super+Tab | Workspace overview |
+| Super+V | Clipboard history |
+| Super+N | Notifications |
+| Super+A | Control centre (network, Bluetooth, audio) |
+| Super+D | Dashboard |
+| Super+comma | DMS settings |
+| Super+Ctrl+Space | Wallpaper |
+| Super+Shift+N | Night light |
+| Super+Ctrl+L | Lock |
+| Super+Escape | Power menu (log out, suspend, restart, shut down) |
+| Ctrl+Alt+Delete | Process list |
+| Print / Shift+Print / Alt+Print | Screenshot: region / screen / window (also Super+Shift+R) |
+| Media and brightness keys | Volume, mute, playback, brightness (also when locked) |
 
 ## Building the ISO
 
@@ -118,7 +303,7 @@ keyring in `work/iso-keyring`, never the host's. The ISO lands in
 
 ## Testing in a VM
 
-Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`:
+Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools` (and `python-pillow` for `--desktop`):
 
     tools/vm-test              # TPM2 path: encrypted root
     tools/vm-test --no-tpm     # no TPM: plain root
@@ -127,6 +312,7 @@ Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`
     tools/vm-test --prompt-user  # no account in the answers: answer homed-firstboot's prompts instead
     tools/vm-test --skip-build # reuse the newest ISO in out/
     OSMIUM_TEST_INSTALLER=1 tools/vm-test --skip-build  # run a fresh installer build, not the ISO's
+    tools/vm-test --desktop    # TPM2 path, then log in through the greeter and check the desktop
 
 The test is headless. It boots the ISO with the answers file passed as a
 systemd credential, installs unattended to a 24 GiB virtual disk, creating
@@ -161,6 +347,31 @@ turn and checks Limine refuses each; a screenshot of each refusal is kept as
 `skip_secure_boot_enroll` set, runs `osmium-secureboot-enroll` on the first
 boot, and checks the second boot comes up with Secure Boot on and reseals
 the TPM2 slot, and a third boot unlocks with the resealed slot.
+
+`--desktop` installs the TPM2 path and boots it with a virtio GPU that the
+host's GPU renders (`-device virtio-vga-gl -display
+egl-headless,rendernode=/dev/dri/renderD128`; needs `qemu-ui-egl-headless`
+and a host render node, chosen with `OSMIUM_RENDER_NODE`). It logs in
+through the greeter by sending keys over QMP, checks the session on the
+serial console (Hyprland and DMS for the user, the homed home, the login
+keyring unlocked, portals, PipeWire, fonts, printing and other services, no
+failed units), opens a terminal, Nautilus, the launcher and the keybind
+cheat sheet through their keybindings and saves a screendump of each in
+`work/vm/desktop/shots/`. QEMU's `screendump` cannot read a GL scanout, so
+the frames come from QEMU's VNC server on a unix socket (`tools/qmp.py`).
+`OSMIUM_REUSE_INSTALL=1 tools/vm-test --desktop --skip-build` boots the
+disk the last desktop run installed again, for iterating on the session.
+It then tours the apps (Nautilus, Papers, Text Editor, qt6ct, Ghostty,
+Firefox and its file chooser, a polkit prompt answered with the password, a
+notification, the lock screen), changes the wallpaper to a copper one,
+checks every toolkit's palette file changed, tours again, logs out and
+shows the greeter. Ghostty needs OpenGL 4.3, which virgl does not offer
+over every host driver; when it fails that way the test renders apps in
+software (`LIBGL_ALWAYS_SOFTWARE`), a VM-only workaround. With
+`OSMIUM_HOLD=1` (or `early`, right after the console login) the VM stays
+up instead of touring: write a shell line, `!shot NAME`, `!keys COMBO`,
+`!type TEXT`, `!tour` or `!quit` to `work/vm/desktop/hold.cmd` and read the
+answer in `hold.out`.
 
 Logs and the recovery key are in `work/vm/<mode>/`.
 

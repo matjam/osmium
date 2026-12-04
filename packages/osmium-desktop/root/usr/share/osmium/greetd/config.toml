@@ -1,0 +1,15 @@
+# Osmium's greetd configuration: DankMaterialShell's greeter (dms-greeter,
+# from the dux-greeter package) under Hyprland on tty1. greetd reads this
+# file instead of /etc/greetd/config.toml through osmium-desktop's drop-in
+# /usr/lib/systemd/system/greetd.service.d/osmium.conf. To use another
+# greeter, override ExecStart in a drop-in under /etc/systemd/system.
+#
+# Logging in goes through /etc/pam.d/greetd, which unlocks the systemd-homed
+# home and the GNOME keyring with the same password.
+
+[terminal]
+vt = 1
+
+[default_session]
+user = "greeter"
+command = "dms-greeter --command hyprland"
