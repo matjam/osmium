@@ -53,7 +53,7 @@ func (t *Theme) frame(fs frameStyle, title, tag string, w, h int, body string) s
 		if i < len(lines) {
 			s = lines[i]
 		}
-		b.WriteString(line.Render(v1) + " " + fit(s, inner-2) + " " + line.Render(v1) + "\n")
+		b.WriteString(line.Render(v1) + " " + t.fit(s, inner-2) + " " + line.Render(v1) + "\n")
 	}
 
 	// Bottom edge: └──── tag ─┘
@@ -69,12 +69,12 @@ func (t *Theme) frame(fs frameStyle, title, tag string, w, h int, body string) s
 }
 
 // fit clips s to w cells and pads it with spaces to exactly w.
-func fit(s string, w int) string {
+func (t *Theme) fit(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
 	if ansi.StringWidth(s) > w {
-		s = ansi.Truncate(s, w, "…")
+		s = ansi.Truncate(s, w, t.G.Ellipsis)
 	}
 	if pad := w - ansi.StringWidth(s); pad > 0 {
 		s += strings.Repeat(" ", pad)
@@ -84,7 +84,7 @@ func fit(s string, w int) string {
 
 // padLines makes every line of s exactly w cells wide and s exactly h
 // lines tall.
-func padLines(s string, w, h int) string {
+func (t *Theme) padLines(s string, w, h int) string {
 	lines := strings.Split(s, "\n")
 	out := make([]string, h)
 	for i := range h {
@@ -92,7 +92,7 @@ func padLines(s string, w, h int) string {
 		if i < len(lines) {
 			l = lines[i]
 		}
-		out[i] = fit(l, w)
+		out[i] = t.fit(l, w)
 	}
 	return strings.Join(out, "\n")
 }
@@ -108,7 +108,7 @@ func (t *Theme) rule(label string, w int) string {
 
 // kv renders a label column and a value.
 func (t *Theme) kv(label string, width int, value string) string {
-	return t.Label.Render(fit(label, width)) + value
+	return t.Label.Render(t.fit(label, width)) + value
 }
 
 // para word-wraps text to w cells, styling each line.

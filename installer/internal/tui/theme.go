@@ -91,18 +91,19 @@ type Glyphs struct {
 	H, V                       string
 	DH, DV, DTL, DTR, DBL, DBR string
 	Block                      string
+	Ellipsis                   string
 	Sep                        string
 }
 
 var richGlyphs = Glyphs{
-	Rain:     []rune("0123456789ABCDEF" + "ΛΞΣΦΨΩλξπψωδθ" + "ЖЗИЛФЦШЩЪЫЯ" + "∆∇∑∏√∞≈≠≡⊕⊗⌬⌁⏚" + "<>/\\|=+*:"),
+	Rain:     []rune("0123456789ABCDEF" + "ΛΞΣΦΨΩλξπψωδθ" + "ЖЗИЛФЦШЩЪЫЯ" + "∆∇∑∏√∞≈≠≡⊕⊗" + "<>/\\|=+*:"),
 	Selected: "▶", Bullet: "▪", Arrow: "▸",
 	Fill: "█", Partial: "▓▒░", Empty: "·",
 	BarL: "▕", BarR: "▏",
 	Spin:     []string{"◐", "◓", "◑", "◒"},
 	CornerTL: "┌", CornerTR: "┐", CornerBL: "└", CornerBR: "┘", H: "─", V: "│",
 	DH: "═", DV: "║", DTL: "╔", DTR: "╗", DBL: "╚", DBR: "╝",
-	Block: "█", Sep: "╱",
+	Block: "█", Sep: "╱", Ellipsis: "…",
 }
 
 // basicGlyphs fit the Terminus "i" (IBM PC) console font: box drawing,
@@ -115,7 +116,7 @@ var basicGlyphs = Glyphs{
 	Spin:     []string{"|", "/", "-", "\\"},
 	CornerTL: "┌", CornerTR: "┐", CornerBL: "└", CornerBR: "┘", H: "─", V: "│",
 	DH: "═", DV: "║", DTL: "╔", DTR: "╗", DBL: "╚", DBR: "╝",
-	Block: "█", Sep: "/",
+	Block: "█", Sep: "/", Ellipsis: "~",
 }
 
 // Theme is a palette resolved for the terminal: the colours to use and the

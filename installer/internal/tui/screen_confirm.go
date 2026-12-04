@@ -116,7 +116,7 @@ func (m model) viewConfirm(w, h int) string {
 		lines = append(lines, "  "+t.Warn.Render(t.G.Bullet)+" "+t.Text.Render(c))
 	}
 	if shown < len(contents) {
-		lines = append(lines, "  "+t.Warn.Render(fmt.Sprintf("… and %d more partitions", len(contents)-shown)))
+		lines = append(lines, "  "+t.Warn.Render(fmt.Sprintf("%s and %d more partitions", t.G.Ellipsis, len(contents)-shown)))
 	}
 	lines = append(lines, gap()...)
 	lines = append(lines, destroyed...)

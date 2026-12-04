@@ -66,7 +66,7 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, li list.Item) {
 	}
 	line := marker + title
 	if !d.showDesc {
-		fmt.Fprint(w, ansi.Truncate(line, width, "…"))
+		fmt.Fprint(w, ansi.Truncate(line, width, t.G.Ellipsis))
 		return
 	}
 	desc := it.desc
@@ -78,7 +78,7 @@ func (d delegate) Render(w io.Writer, m list.Model, index int, li list.Item) {
 	default:
 		desc = t.Dim.Render("  " + desc)
 	}
-	fmt.Fprint(w, ansi.Truncate(line, width, "…")+"\n"+ansi.Truncate("    "+desc, width, "…"))
+	fmt.Fprint(w, ansi.Truncate(line, width, t.G.Ellipsis)+"\n"+ansi.Truncate("    "+desc, width, t.G.Ellipsis))
 }
 
 // newList makes a themed list without its own title, help or quit keys:

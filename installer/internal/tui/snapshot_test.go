@@ -29,6 +29,10 @@ import (
 // Without the variable the frames are still rendered and checked for
 // size, so every screen is exercised at every size and palette.
 
+// consoleFontGlyphs are the non-ASCII characters of the Terminus "i" console
+// font (ter-i16b) the ISO loads on the Linux console.
+const consoleFontGlyphs = " ¡¢£¥§ª«¬°±²µ¶·º»¼½¿ÄÅÆÇÉÑÖÜßàáâäåæçèéêëìíîïñòóôö÷ùúûüÿƒΓΘΣΦΩαβδεμπστφ•‼ⁿ₧Ω←↑→↓↔↕↨∅∈∊∑∙√∞∟∩≈≡≤≥⌂⌐⌠⌡─│┌┐└┘├┤┬┴┼═║╒╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡╢╣╤╥╦╧╨╩╪╫╬▀▄█▌▐░▒▓■▬▲▶►▼◀◄◆○◘◙☺☻☼♀♂♠♣♥♦♪♫♬"
+
 var snapshotInfo = sysinfo.Info{
 	CPU:      sysinfo.CPU{Model: "AMD Ryzen 9 9900X3D", Cores: 12, Threads: 24},
 	MemTotal: 32 << 30,
@@ -87,6 +91,14 @@ func (s *snapshotter) shot(name string, m model) {
 	for i, l := range lines {
 		if w := ansi.StringWidth(l); w > s.w {
 			s.t.Errorf("%s%s: line %d is %d wide, terminal is %d: %q", s.prefix, name, i, w, s.w, ansi.Strip(l))
+		}
+	}
+	if s.vt {
+		for _, r := range ansi.Strip(frame) {
+			if r >= 0x80 && !strings.ContainsRune(consoleFontGlyphs, r) {
+				s.t.Errorf("%s%s: %q (U+%04X) is not in the console font", s.prefix, name, r, r)
+				break
+			}
 		}
 	}
 	if s.dir == "" {

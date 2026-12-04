@@ -84,7 +84,7 @@ func (m model) partitionMap(d disk.Disk, w int) string {
 	lines := d.Contents()
 	for i, l := range lines {
 		if i == diskMapLines-3 && len(lines) > diskMapLines-2 {
-			b.WriteString(t.Faint.Render(fmt.Sprintf("  … %d more", len(lines)-i)))
+			b.WriteString(t.Faint.Render(fmt.Sprintf("  %s %d more", t.G.Ellipsis, len(lines)-i)))
 			break
 		}
 		b.WriteString(" " + colors[i%len(colors)].Render(shades[i%len(shades)]) + " " + t.Text.Render(l) + "\n")

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -206,8 +207,11 @@ func (m model) termDesc() string {
 		mode = "256 colours"
 	}
 	where := "terminal"
-	if m.vt {
+	switch {
+	case m.vt:
 		where = "linux console"
+	case os.Getenv("OSMIUM_CONSOLE") == "kmscon":
+		where = "kmscon"
 	}
 	return mode + " · " + where
 }

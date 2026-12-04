@@ -49,7 +49,7 @@ func (m model) render() string {
 	}
 	mainW, readW, bodyH := m.dims()
 	main := m.renderStage(mainW, bodyH)
-	body := padLines(main, mainW, bodyH)
+	body := m.theme.padLines(main, mainW, bodyH)
 	if readW > 0 {
 		body = lipgloss.JoinHorizontal(lipgloss.Top, body, " ", m.renderReadout(readW, bodyH))
 	}
@@ -107,7 +107,7 @@ func (m model) header() string {
 			return left + " " + t.Dim.Render(strings.Repeat(t.G.H, gap)) + " " + right
 		}
 	}
-	return fit(left, m.width)
+	return t.fit(left, m.width)
 }
 
 func versionOr(v string) string {
@@ -199,7 +199,7 @@ func (m model) footer() string {
 		t.Accent.Render(strings.ToUpper(t.Palette.Name)) + " "
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
-		return fit(left, m.width)
+		return t.fit(left, m.width)
 	}
 	return left + strings.Repeat(" ", gap) + right
 }
