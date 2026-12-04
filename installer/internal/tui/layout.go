@@ -66,6 +66,8 @@ func (m model) renderStage(w, h int) string {
 		return m.viewPick(w, h, "TIME ZONE", &m.zones, m.zoneDetail())
 	case stageKeymap:
 		return m.viewPick(w, h, "KEYMAP", &m.keymaps, m.keymapDetail())
+	case stageAccount:
+		return m.viewAccount(w, h)
 	case stageConfirm:
 		return m.viewConfirm(w, h)
 	case stageInstalling:
@@ -125,7 +127,7 @@ func nodeName(h string) string {
 }
 
 // The screens in order, as the breadcrumbs name them.
-var crumbNames = []string{"TARGET", "IDENT", "ZONE", "KEYMAP", "COMMIT", "DEPLOY", "KEY"}
+var crumbNames = []string{"TARGET", "IDENT", "ZONE", "KEYMAP", "ACCOUNT", "COMMIT", "DEPLOY", "KEY"}
 
 func (m model) crumbs() string {
 	t := m.theme
@@ -150,7 +152,8 @@ func (m model) crumbs() string {
 	s := " " + strings.Join(parts, t.Dim.Render(t.G.H))
 	if lipgloss.Width(s) > m.width {
 		// Narrow: only the current step.
-		s = " " + t.Reverse.Render(" 0"+string(rune('1'+min(cur, 6)))+" "+crumbNames[min(cur, 6)]+" ")
+		last := len(crumbNames) - 1
+		s = " " + t.Reverse.Render(" 0"+string(rune('1'+min(cur, last)))+" "+crumbNames[min(cur, last)]+" ")
 	}
 	return s
 }
@@ -172,6 +175,8 @@ func (m model) hints() []hint {
 			return []hint{{"type", "filter"}, {"enter", "apply"}, {"esc", "clear"}}
 		}
 		return []hint{{"↑↓", "select"}, {"/", "search"}, {"enter", "accept"}, {"esc", "back"}}
+	case stageAccount:
+		return []hint{{"tab", "next field"}, {"enter", "accept"}, {"esc", "back"}, {"ctrl+c", "abort"}}
 	case stageConfirm:
 		return []hint{{"erase", "type to arm"}, {"enter", "commit"}, {"esc", "back"}, {"ctrl+c", "abort"}}
 	case stageInstalling:

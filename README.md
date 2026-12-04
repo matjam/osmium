@@ -124,15 +124,20 @@ Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`
     tools/vm-test --no-tpm     # no TPM: plain root
     tools/vm-test --secureboot # Secure Boot firmware in Setup Mode, plus TPM2
     tools/vm-test --secureboot-later  # same firmware; enrol later with osmium-secureboot-enroll
-    tools/vm-test --prompt-user  # answer homed-firstboot's prompts on the console instead of a credential
+    tools/vm-test --prompt-user  # no account in the answers: answer homed-firstboot's prompts instead
     tools/vm-test --skip-build # reuse the newest ISO in out/
     OSMIUM_TEST_INSTALLER=1 tools/vm-test --skip-build  # run a fresh installer build, not the ISO's
 
 The test is headless. It boots the ISO with the answers file passed as a
-systemd credential, installs unattended to a 24 GiB virtual disk, then boots
-the installed disk with a `home.create.osmtest` credential so
-systemd-homed-firstboot creates the user, logs in on the serial console and
-checks the home is a LUKS homed home, root's LUKS slots (TPM2 + recovery key),
+systemd credential, installs unattended to a 24 GiB virtual disk, creating
+the user `osmtest` during the install, then boots the installed disk, which
+must go straight to a login prompt. It logs in on the serial console and
+checks the home is a LUKS homed home (btrfs, online discard, wheel, the real
+name, image `/home/osmtest.home`, signed by a trusted key), that
+`homectl passwd` works and the new password logs in, and that the password is
+nowhere it should not be: not in the install log, the live system's journal,
+the 9p results, any file on the system disk outside the encrypted home, or
+(without a TPM) the raw disk image. It also checks root's LUKS slots (TPM2 + recovery key),
 the subvolumes, the Limine hashes and signatures, snapper, the snapshot
 boot entries, the migrations (system and user), `/etc/crypttab`, and that
 no unit failed. On that first boot it checks the `[osmium]` repository
@@ -232,6 +237,29 @@ snapshot the permanent root is not automated yet. To boot one from a
 running system:
 `systemctl reboot --boot-loader-entry=...` or `bootctl set-oneshot`.
 
+## The user account
+
+The installer asks for the user name, an optional real name and the
+password, and creates the account during the install, so the first boot
+goes straight to a login prompt. The account is a systemd-homed home:
+LUKS2 with btrfs inside, online discard, in `wheel`, unlocked by the login
+password.
+
+The live system's homed creates it. The installer bind-mounts the new
+system's `/home` over the live `/home` (and its `/etc/skel` over the live
+one), runs `homectl create` with the password in `NEWPASSWORD`, then copies
+the user's signed record and homed's signing key pair (`local.private`,
+`local.public`) into the new system's `/var/lib/systemd/home`. homed
+refuses records signed by a key it does not know, and the private key lets
+the installed system re-sign the record (`homectl passwd`). The storage
+settings are pinned in the record for every machine (`--match=any`), since
+homectl otherwise ties them to the live ISO's machine ID, and the copied
+record leaves out the live system's `binding` and `status` sections.
+
+If any of that fails, the install still finishes: the done screen says so,
+and `systemd-homed-firstboot` asks for the account at first boot, as it
+does whenever no user exists.
+
 ## Mirrors
 
 The ISO build, the package build chroot, the live ISO and the installed
@@ -250,8 +278,18 @@ server when one fails or is out of sync.
       "keymap": "us",
       "confirm_erase": "/dev/nvme0n1",
       "recovery_key_file": "/run/recovery-key",
-      "kernel_cmdline_extra": ""
+      "kernel_cmdline_extra": "",
+      "user_name": "alice",
+      "real_name": "Alice Example",
+      "password": "..."
     }
+
+`user_name`, `real_name` (optional) and `password` describe the user's
+account. Leave out `user_name` and `password` and the first boot asks for
+the account instead. The installer never logs the password: it goes to
+`homectl create` in its environment (`NEWPASSWORD`), and is wiped from
+memory after the install. Keep the answers file itself somewhere
+temporary.
 
 `skip_secure_boot_enroll` (optional, default false) leaves firmware keys
 alone even in Setup Mode, for machines where another OS seals its disk key

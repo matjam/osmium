@@ -3,8 +3,9 @@
 
 Used by tools/vm-test after the install. Connects to QEMU's serial unix
 socket, waits for the login prompt (failing if any password or passphrase
-prompt shows up first), logs in as the homed user created at first boot,
-checks the home is a LUKS-backed homed home, and powers the VM off.
+prompt shows up first), logs in as the homed user (created by the
+installer, or with --prompt-user at first boot), checks the home is a
+LUKS-backed homed home, and powers the VM off.
 
 Everything received is appended to the log file. Exit status 0 means
 every check passed.
@@ -357,6 +358,61 @@ def check_kernel_update(s, sudo):
     return ok
 
 
+def login(s, user, password):
+    """Log in on the serial console's login prompt; True on a shell."""
+    s.expect([r"login:"], 60)
+    s.line(user)
+    s.expect([r"[Pp]assword:"], 60)
+    s.line(password)
+    try:
+        s.expect([r"[$#] ?$", r"\$ "], 180, fail=[r"Login incorrect"])
+    except Exception:  # noqa: BLE001
+        return False
+    s.line("export TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat; stty -echo")
+    time.sleep(1)
+    return True
+
+
+def change_password(s, user, old, new):
+    """homectl passwd as root, with both passwords in homectl's
+    environment. They reach the root shell on stdin, after sudo's own
+    password line, so neither sudo's log nor any command line has them.
+    -k makes sudo read its password even with cached credentials."""
+    return s.run(f"printf '%s\\n%s\\n%s\\n' '{old}' '{old}' '{new}' | sudo -k -S -p '' "
+                 f"sh -c 'read -r o; read -r n; PASSWORD=$o NEWPASSWORD=$n homectl passwd {user}' 2>&1", 180)
+
+
+def check_passwd(s, user, old, new):
+    """Change the password on the installed system, which re-signs the
+    record with the signing key the installer copied, log in again with
+    the new one, and change it back."""
+    ok = True
+    rc, out = change_password(s, user, old, new)
+    ok &= check("homectl passwd works on the installed system", rc == 0, out)
+    if rc != 0:
+        return ok
+    s.line("exit")
+    ok &= check("console login with the new password", login(s, user, new))
+    rc, out = s.run(f"homectl inspect {user} --no-pager | grep -E 'State|Local Sig|Passwords'")
+    ok &= check("the re-signed record is still trusted", re.search(r"Local Sig\.:\s*yes", out) is not None, out)
+    rc, out = change_password(s, user, new, old)
+    ok &= check("homectl passwd changes it back", rc == 0, out)
+    return ok
+
+
+def check_no_password(s, sudo, passwords):
+    """No file on the installed system's disk (outside the encrypted
+    home) holds a password. The patterns go in a file on tmpfs, so the
+    grep command line logged by sudo does not contain them."""
+    pats = "\\n".join(passwords)
+    rc, out = s.run(f"printf '{pats}\\n' > /tmp/osm-pat && chmod 600 /tmp/osm-pat && echo OK")
+    dirs = "/boot /etc /usr /var /root /opt /srv /.snapshots"
+    rc, out = sudo(f"sh -c 'grep -r -l -s -F -f /tmp/osm-pat {dirs}; echo GREP-RC=$?; rm -f /tmp/osm-pat'", timeout=1200)
+    print(out.strip())
+    return check("no password in any file on the system disk (outside the encrypted home)",
+                 "GREP-RC=1" in out, out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True)
@@ -375,6 +431,9 @@ def main():
     ap.add_argument("--secureboot", action="store_true",
                     help="expect Secure Boot on with our keys, and the TPM2 slot resealed to PCR 7")
     ap.add_argument("--key", required=True, help="fingerprint of the Osmium packaging key")
+    ap.add_argument("--real-name", help="expect this real name in the user record")
+    ap.add_argument("--new-password",
+                    help="on the first boot, change the password to this with homectl passwd, log in with it, change it back")
     ap.add_argument("--prepare-snapshot-boot", metavar="FILE",
                     help="finish by setting Limine's one-shot entry to the newest snapshot; write its number to FILE")
     ap.add_argument("--snapshot-boot", type=int, metavar="N",
@@ -447,6 +506,12 @@ def main():
     ok &= check("home file system is btrfs", re.search(r"File System:\s*btrfs", out) is not None, out)
     ok &= check("home has online discard", re.search(r"(LUKS Discard|Discard):\s*online=yes", out) is not None, out)
     ok &= check("user is in wheel", re.search(r"Aux\. Groups:\s*wheel", out) is not None, out)
+    ok &= check(f"home image is /home/{args.user}.home",
+                re.search(rf"Image Path:\s*/home/{re.escape(args.user)}\.home\s*$", out, re.M) is not None, out)
+    ok &= check("the record is signed by a key this system trusts", re.search(r"Local Sig\.:\s*yes", out) is not None, out)
+    if args.real_name:
+        ok &= check(f"real name is {args.real_name!r}",
+                    re.search(rf"Real Name:\s*{re.escape(args.real_name)}\s*$", out, re.M) is not None, out)
 
     rc, out = s.run(f"findmnt -no SOURCE,FSTYPE /home/{args.user}")
     ok &= check(f"/home/{args.user} is mounted from a homed LUKS device",
@@ -457,6 +522,9 @@ def main():
 
     def sudo(cmd, timeout=120):
         return s.run(f"echo '{args.password}' | sudo -S -p '' {cmd}", timeout)
+
+    if args.first_boot and args.new_password:
+        ok &= check_passwd(s, args.user, args.password, args.new_password)
 
     if args.snapshot_boot is not None:
         ok &= check_snapshot_boot(s, sudo, args.snapshot_boot)
@@ -518,6 +586,8 @@ def main():
     count = re.search(r"(\d+)\s*$", out)
     ok &= check("no failed units", count is not None and count.group(1) == "0", out)
 
+    if args.first_boot:
+        ok &= check_no_password(s, sudo, [p for p in (args.password, args.new_password) if p])
     if args.enroll_secureboot:
         ok &= enroll_secureboot(s, sudo)
     if args.prepare_snapshot_boot:

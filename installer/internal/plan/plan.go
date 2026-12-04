@@ -21,6 +21,9 @@ type Plan struct {
 	KernelCmdlineExtra string
 	// SkipSecureBootEnroll leaves firmware keys alone even in Setup Mode.
 	SkipSecureBootEnroll bool
+	// Account is the user's account, created during the install. Nil
+	// leaves it to the first boot (systemd-homed-firstboot).
+	Account *Account
 }
 
 const (

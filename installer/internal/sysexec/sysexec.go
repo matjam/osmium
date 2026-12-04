@@ -8,9 +8,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"unsafe"
+
+	"github.com/matjam/osmium/installer/internal/secret"
 )
 
 // Runner executes commands. Command output goes to the log writer so the
@@ -44,28 +48,49 @@ func (e *ExitError) Error() string {
 
 // Run runs name with args.
 func (r *Runner) Run(ctx context.Context, name string, args ...string) error {
-	_, err := r.run(ctx, nil, false, name, args...)
+	_, err := r.run(ctx, nil, false, nil, name, args...)
 	return err
 }
 
 // RunInput runs name with args, feeding stdin to it.
 func (r *Runner) RunInput(ctx context.Context, stdin string, name string, args ...string) error {
-	_, err := r.run(ctx, strings.NewReader(stdin), false, name, args...)
+	_, err := r.run(ctx, strings.NewReader(stdin), false, nil, name, args...)
+	return err
+}
+
+// RunSecretEnv runs name with args and one extra environment variable,
+// key=value, that holds a secret. Neither the value nor the variable is
+// logged (only the command line is, as always). The variable is built in
+// a buffer that is wiped when the command ends; the runtime's own copy
+// for the child cannot be reached.
+func (r *Runner) RunSecretEnv(ctx context.Context, key string, value secret.Secret, name string, args ...string) error {
+	buf := make([]byte, 0, len(key)+1+len(value))
+	buf = append(append(append(buf, key...), '='), value...)
+	defer clear(buf)
+	// A string over buf rather than a copy of it, so wiping buf wipes
+	// it too. Nothing keeps the string once the command has run.
+	kv := unsafe.String(unsafe.SliceData(buf), len(buf))
+	_, err := r.run(ctx, nil, false, []string{kv}, name, args...)
 	return err
 }
 
 // Output runs name with args and returns its stdout, which is not
 // copied to the log (callers may be reading secrets).
 func (r *Runner) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return r.run(ctx, nil, true, name, args...)
+	return r.run(ctx, nil, true, nil, name, args...)
 }
 
-func (r *Runner) run(ctx context.Context, stdin io.Reader, capture bool, name string, args ...string) ([]byte, error) {
+// run runs name with args. env, if set, is added to the installer's own
+// environment and is never logged.
+func (r *Runner) run(ctx context.Context, stdin io.Reader, capture bool, env []string, name string, args ...string) ([]byte, error) {
 	cmdline := name + " " + strings.Join(args, " ")
 	r.log.InfoContext(ctx, "run", "cmd", cmdline)
 
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = stdin
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var stdout, stderr bytes.Buffer
 	logw := &lockedWriter{w: r.output, mu: &r.mu}
 	if capture {

@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -73,13 +75,14 @@ func testConfig(install InstallFunc) Config {
 
 func TestFlow(t *testing.T) {
 	var got answers.Answers
+	var gotPassword string
 	var progressSeen int
 	inst := func(_ context.Context, a answers.Answers, progress func(string)) (install.Result, error) {
-		got = a
+		got, gotPassword = a, string(a.Password)
 		progress("Erasing")
 		progress("Installing")
 		progressSeen = 2
-		return install.Result{Encrypted: true, RecoveryKey: "rk-123"}, nil
+		return install.Result{Encrypted: true, RecoveryKey: "rk-123", Account: install.AccountResult{UserName: a.UserName}}, nil
 	}
 	var m tea.Model = newModel(context.Background(), testConfig(inst))
 
@@ -114,11 +117,18 @@ func TestFlow(t *testing.T) {
 
 	m, _ = m.Update(key(tea.KeyEnter)) // UTC preselected
 	m, _ = m.Update(key(tea.KeyEnter)) // us preselected
+	if m.(model).stage != stageAccount {
+		t.Fatalf("stage = %v, want account", m.(model).stage)
+	}
+	m = fillAccount(t, m)
 	if m.(model).stage != stageConfirm {
 		t.Fatalf("stage = %v, want confirm", m.(model).stage)
 	}
 	view := m.(model).render()
-	for _, want := range []string{"/dev/vda", `ntfs "Windows"`, "permanently destroyed", "TPM2", "box", "UTC"} {
+	if strings.Contains(view, flowPassword) {
+		t.Error("confirmation screen shows the password")
+	}
+	for _, want := range []string{"/dev/vda", `ntfs "Windows"`, "permanently destroyed", "TPM2", "box", "UTC", "alice", "Alice Example"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("confirmation screen lacks %q:\n%s", want, view)
 		}
@@ -144,9 +154,20 @@ func TestFlow(t *testing.T) {
 	if mm.stage != stageDone || !mm.outcome.Installed {
 		t.Fatalf("stage = %v, outcome %+v, err %v", mm.stage, mm.outcome, mm.err)
 	}
-	want := answers.Answers{Disk: "/dev/vda", Hostname: "box", Timezone: "UTC", Keymap: "us", ConfirmErase: "/dev/vda"}
-	if got != want {
+	want := answers.Answers{Disk: "/dev/vda", Hostname: "box", Timezone: "UTC", Keymap: "us", ConfirmErase: "/dev/vda",
+		UserName: "alice", RealName: "Alice Example"}
+	if gotPassword != flowPassword {
+		t.Errorf("install got password %q, want %q", gotPassword, flowPassword)
+	}
+	got.Password = nil
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("answers = %+v, want %+v", got, want)
+	}
+	if !bytes.Equal(mm.answers.Password, make([]byte, len(flowPassword))) {
+		t.Error("password not wiped after the install")
+	}
+	if !strings.Contains(mm.render(), "Log in as alice") {
+		t.Errorf("done screen does not name the account:\n%s", mm.render())
 	}
 	if progressSeen != 2 || len(mm.run.steps) != 2 {
 		t.Errorf("steps = %+v", mm.run.steps)
@@ -158,6 +179,79 @@ func TestFlow(t *testing.T) {
 	if !m.(model).outcome.Reboot {
 		t.Error("enter on the done screen does not reboot")
 	}
+}
+
+const flowPassword = "s3cret pass"
+
+// fillAccount drives the account screen from empty: refusals first, then
+// a good account.
+func fillAccount(t *testing.T, m tea.Model) tea.Model {
+	t.Helper()
+	enter := func() { m, _ = m.Update(key(tea.KeyEnter)) }
+	tab := func() { m, _ = m.Update(key(tea.KeyTab)) }
+	clear := func() {
+		for range 40 {
+			m, _ = m.Update(key(tea.KeyBackspace))
+		}
+	}
+	expect := func(field int, problem string) {
+		t.Helper()
+		mm := m.(model)
+		if mm.stage != stageAccount || mm.account.focus != field || !strings.Contains(mm.problem, problem) {
+			t.Fatalf("stage %v, focus %d, problem %q; want account, focus %d, problem containing %q",
+				mm.stage, mm.account.focus, mm.problem, field, problem)
+		}
+		if strings.Contains(mm.render(), flowPassword) {
+			t.Fatal("the password is shown on screen")
+		}
+	}
+
+	enter()
+	expect(fieldUser, "Type a user name")
+	m = typeText(m, "root")
+	enter()
+	expect(fieldUser, "belongs to the system")
+	clear()
+	m = typeText(m, "Alice")
+	enter()
+	expect(fieldUser, "lowercase")
+	clear()
+	m = typeText(m, "alice")
+	enter() // to the real name
+	m = typeText(m, "Alice Example")
+	tab()
+	enter()
+	expect(fieldPass, "Type a password")
+	m = typeText(m, flowPassword)
+	enter() // to the confirmation
+	enter()
+	expect(fieldPass2, "again")
+	m = typeText(m, flowPassword+"x")
+	enter()
+	// A mismatch empties both fields and starts again at the first.
+	expect(fieldPass, "don't match")
+	if mm := m.(model); mm.account.value(fieldPass) != "" || mm.account.value(fieldPass2) != "" {
+		t.Fatal("password fields not cleared after a mismatch")
+	}
+	m = typeText(m, flowPassword)
+	tab()
+	m = typeText(m, flowPassword)
+	enter()
+	mm := m.(model)
+	if mm.account.value(fieldPass) != "" || mm.account.value(fieldPass2) != "" {
+		t.Error("password fields still hold the password after it was accepted")
+	}
+	// Back from the confirmation: the password must be typed again.
+	m, _ = m.Update(key(tea.KeyEscape))
+	if mm := m.(model); mm.stage != stageAccount || mm.answers.Password != nil || mm.account.focus != fieldPass ||
+		mm.account.value(fieldUser) != "alice" {
+		t.Fatalf("back to account: stage %v, focus %d, user %q", mm.stage, mm.account.focus, mm.account.value(fieldUser))
+	}
+	m = typeText(m, flowPassword)
+	enter()
+	m = typeText(m, flowPassword)
+	enter()
+	return m
 }
 
 func TestInstallFailureShown(t *testing.T) {

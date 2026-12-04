@@ -8,11 +8,18 @@
 # 2. Boots it with the answers file passed as the system credential
 #    "osmium.answers"; the ISO's osmium-autoinstall.service installs to the
 #    virtual disk and powers off. Results come back through a 9p share.
-# 3. Boots the installed disk with a "home.create.<user>" credential so
-#    systemd-homed-firstboot creates the user, then tools/vm-serial.py logs
-#    in on the serial console and checks the result. With --prompt-user no
-#    credential is passed and the script answers homed-firstboot's
-#    interactive prompts on the console instead, as a person would. That
+#    The answers file includes the user's account (name, real name,
+#    password), so the installer creates the homed home during the
+#    install. The password must not appear in the install log, the 9p
+#    results, the live system's journal or (without a TPM, where root is
+#    plain btrfs) the raw disk image.
+# 3. Boots the installed disk, which must go straight to a login prompt;
+#    tools/vm-serial.py logs in on the serial console and checks the
+#    result, including that homectl passwd works (the signing key was
+#    copied) and that no file on the system disk holds the password. With
+#    --prompt-user the answers file has no account and the script answers
+#    homed-firstboot's prompts on the console instead, as a person would:
+#    the fallback when the installer could not create the account. That
 #    boot also reinstalls the kernel with pacman, checking that snap-pac
 #    takes snapshots and the hooks refresh Limine's hashes.
 # 4. Boots the disk a second time (after that update, and after the TPM
@@ -139,8 +146,20 @@ if [[ ${OSMIUM_TEST_INSTALLER:-0} == 1 ]]; then
     log "Using a fresh installer build instead of the ISO's (OSMIUM_TEST_INSTALLER=1)"
     (cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$vm/share/osmium-install" ./cmd/osmium-install)
 fi
-cat > "$vm/share/answers.json" <<EOF
+# The user's password, and the one the first boot changes it to (and back)
+# with homectl passwd. They must never show up in the install log, the
+# 9p results, the live system's journal or the installed disk.
+password="$(openssl rand -hex 12)"
+new_password="$(openssl rand -hex 12)"
+echo "$password" > "$vm/user-password"
+real_name="Osmium Test"
+# The answers file holds the password, so it stays out of the 9p share.
+# With --prompt-user it has no account: the first boot asks for it.
+account=""
+(( prompt )) || account="\"user_name\": \"$user\", \"real_name\": \"$real_name\", \"password\": \"$password\","
+cat > "$vm/answers.json" <<EOF
 {
+  $account
   "disk": "/dev/vda",
   "hostname": "osmium-test",
   "timezone": "Europe/London",
@@ -151,6 +170,17 @@ cat > "$vm/share/answers.json" <<EOF
   "skip_secure_boot_enroll": $([[ $mode == secureboot-later ]] && echo true || echo false)
 }
 EOF
+chmod 600 "$vm/answers.json"
+
+# no_password_in <what> <file...>: fail if any file holds a password.
+no_password_in() {
+    local what="$1"
+    shift
+    if grep -a -l -F -e "$password" -e "$new_password" "$@" 2>/dev/null; then
+        die "a password is in $what (files above)"
+    fi
+    log "[PASS] no password in $what"
+}
 
 (( tpm )) && start_swtpm
 log "Phase 1: installing (cap ${install_timeout}s, serial log $vm/install-serial.log)"
@@ -158,7 +188,7 @@ mapfile -t base < <(qemu_base)
 set +e
 timeout "$install_timeout" qemu-system-x86_64 "${base[@]}" \
     -cdrom "$iso" -boot order=d \
-    -fw_cfg name=opt/io.systemd.credentials/osmium.answers,file="$vm/share/answers.json" \
+    -fw_cfg name=opt/io.systemd.credentials/osmium.answers,file="$vm/answers.json" \
     -virtfs local,path="$vm/share",mount_tag=osmium-test,security_model=mapped-xattr,id=share \
     -serial file:"$vm/install-serial.log"
 rc=$?
@@ -175,20 +205,25 @@ if (( tpm )); then
 else
     [[ ! -e $vm/share/recovery-key ]] || die "recovery key written without a TPM"
 fi
+if (( prompt )); then
+    grep -q 'user="(at first boot)"' "$vm/share/install.log" || die "install log does not say the account is left to first boot"
+else
+    grep -q 'msg="account created" user=osmtest' "$vm/share/install.log" ||
+        die "the installer did not create the account; see $vm/share/install.log"
+    log "[PASS] account $user created at install time"
+fi
+[[ -s $vm/share/live-journal.txt ]] || die "no live journal in the results"
+grep -q 'No home areas' "$vm/share/live-homes.txt" || die "the live system still lists a home: $(cat "$vm/share/live-homes.txt")"
+log "[PASS] the live system forgot the account"
+no_password_in "the install log, live journal and 9p results" -r "$vm/share"
+no_password_in "the install's serial log" "$vm/install-serial.log"
+if (( ! tpm )); then
+    # Root is plain btrfs here: nothing hides a plaintext password but
+    # btrfs compression (the first boot greps the files themselves).
+    no_password_in "the raw installed disk image" "$vm/disk.raw"
+fi
 
 # ---- Phase 2: first boot of the installed disk ----
-password="$(openssl rand -hex 12)"
-echo "$password" > "$vm/user-password"
-hashed="$(openssl passwd -6 "$password")"
-cat > "$vm/home.create.json" <<EOF
-{
-  "userName": "$user",
-  "realName": "Osmium Test",
-  "enforcePasswordPolicy": false,
-  "secret": { "password": ["$password"] },
-  "privileged": { "hashedPassword": ["$hashed"] }
-}
-EOF
 
 # boot_installed <phase> <log name> [vm-serial.py args...]: boot the
 # installed disk and drive its serial console. Returns vm-serial.py's
@@ -199,7 +234,7 @@ boot_installed() {
     (( tpm )) && start_swtpm
     log "$phase (cap ${boot_timeout}s, serial log $vm/$name.log)"
     rm -f "$vm/serial.sock"
-    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${cred[@]}" \
+    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" \
         -serial unix:"$vm/serial.sock",server=on,wait=off &
     local qemu_pid=$!
     pids+=($qemu_pid)
@@ -216,22 +251,22 @@ boot_installed() {
     return "$checks"
 }
 
-cred=(-fw_cfg name=opt/io.systemd.credentials/home.create.$user,file="$vm/home.create.json")
-(( prompt )) && cred=()
 enc=()
 (( tpm )) && enc=(--encrypted --recovery-key-file "$vm/share/recovery-key")
 [[ $mode == secureboot ]] && enc+=(--secureboot)
 
-first=(--first-boot)
-(( prompt )) && first+=(--prompt-user)
+first=(--first-boot --new-password "$new_password")
+if (( prompt )); then
+    first+=(--prompt-user)
+else
+    first+=(--real-name "$real_name")
+fi
 [[ $mode == secureboot-later ]] && first+=(--enroll-secureboot)
 boot_installed "Phase 2: first boot" boot-serial "${first[@]}" ||
     { log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"; exit 1; }
 
-# The user exists now; the second boot needs no credential. The last
-# regular boot leaves a marker on / and sets Limine's one-shot entry to
-# the newest snapshot.
-cred=()
+# The last regular boot leaves a marker on / and sets Limine's one-shot
+# entry to the newest snapshot.
 [[ $mode == secureboot-later ]] && enc+=(--secureboot)
 snap_args=(--prepare-snapshot-boot "$vm/snapshot-number")
 second=()
@@ -317,6 +352,10 @@ if [[ $mode == secureboot ]]; then
     tamper kernel vmlinuz-linux append || ok=0
     tamper config limine.conf cmdline || ok=0
     (( ok )) || { log "vm-test ($mode): FAIL (tampered boot files)"; exit 1; }
+fi
+
+if (( ! tpm )); then
+    no_password_in "the raw disk image after every boot" "$vm/disk.raw"
 fi
 
 log "vm-test ($mode): PASS"

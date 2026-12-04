@@ -93,6 +93,11 @@ func fakeEFIVars(t *testing.T, secureBoot, setupMode bool) string {
 type fakeRunner struct {
 	target string
 	cmds   []string
+	// homed fakes the live system's homed: homectl create writes a record
+	// and key pair into homed.records and an image into the target's /home.
+	homed *fakeHomed
+	// fail, if set, makes matching commands fail.
+	fail func(cmd string) error
 }
 
 func (f *fakeRunner) record(name string, args []string) string {
@@ -102,8 +107,25 @@ func (f *fakeRunner) record(name string, args []string) string {
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) error {
-	f.record(name, args)
+	c := f.record(name, args)
+	if f.fail != nil {
+		if err := f.fail(c); err != nil {
+			return err
+		}
+	}
+	if name == "homectl" && f.homed != nil {
+		return f.homed.run(f.target, args)
+	}
 	if name == "pacstrap" {
+		for rel, content := range map[string]string{
+			"etc/passwd":       "root:x:0:0::/root:/usr/bin/bash\nhttp:x:33:33::/srv/http:/usr/bin/nologin\n",
+			"etc/group":        "root:x:0:root\nwheel:x:998:\nvideo:x:985:\n",
+			"etc/skel/.bashrc": "# skel\n",
+		} {
+			p := filepath.Join(f.target, rel)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(content), 0o644)
+		}
 		// pacstrap would install Limine, a machine-id, pacman's stock
 		// pacman.conf, osmium-base's snapper template, and systemd's
 		// crypttab as .pacnew next to the installer's.

@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/matjam/osmium/installer/internal/answers"
+	"github.com/matjam/osmium/installer/internal/secret"
 )
 
 // The demo must be unable to touch a disk. These tests check the runner
@@ -75,7 +76,8 @@ var forbiddenImports = []string{
 // The installer packages the demo may name, and the only identifiers it
 // may use from each (types and sentinel errors, no functions that act).
 var allowedSelectors = map[string][]string{
-	"install": {"Result", "SecureBootResult"},
+	"install": {"Result", "SecureBootResult", "AccountResult"},
+	"secret":  {"Secret"},
 	"disk":    {"Disk", "Part", "Candidate", "ErrInUse"},
 	"answers": {"Answers"},
 }
@@ -137,7 +139,8 @@ func TestInstallSimulates(t *testing.T) {
 			var log bytes.Buffer
 			in := &Installer{Log: &log, Encrypt: tt.encrypt, Speed: 1e6, Fail: tt.fail}
 			var steps []string
-			a := answers.Answers{Disk: "/dev/nvme0n1", Hostname: "box", Timezone: "UTC", Keymap: "us"}
+			a := answers.Answers{Disk: "/dev/nvme0n1", Hostname: "box", Timezone: "UTC", Keymap: "us",
+				UserName: "alice", RealName: "Alice", Password: secret.Secret("demo-Passw0rd")}
 			res, err := in.Install(context.Background(), a, func(s string) { steps = append(steps, s) })
 			if tt.fail {
 				if !errors.Is(err, ErrDemoFailure) {
@@ -160,6 +163,12 @@ func TestInstallSimulates(t *testing.T) {
 			}
 			if !strings.Contains(log.String(), "installing linux...") {
 				t.Error("no package output in the log")
+			}
+			if res.Account.UserName != "alice" || !slices.Contains(steps, "Creating the account alice") {
+				t.Errorf("account not simulated: %+v, steps %q", res.Account, steps)
+			}
+			if strings.Contains(log.String(), "demo-Passw0rd") || strings.Contains(strings.Join(in.Runner.Ran(), "\n"), "demo-Passw0rd") {
+				t.Error("the demo logged the password")
 			}
 			if !slices.Contains(in.Runner.Ran(), "wipefs --all --force /dev/nvme0n1") {
 				t.Errorf("commands did not go through the runner: %q", in.Runner.Ran())

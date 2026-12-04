@@ -262,6 +262,40 @@ func (in *Installer) Install(ctx context.Context, a answers.Answers, progress fu
 			return res, err
 		}
 	}
+	if a.UserName != "" {
+		step("Creating the account " + a.UserName)
+		create := []string{"create", a.UserName, "--match=any", "--storage=luks", "--fs-type=btrfs",
+			"--luks-discard=yes", "--image-path=/home/" + a.UserName + ".home", "--member-of=wheel"}
+		if a.RealName != "" {
+			create = append(create, "--real-name="+a.RealName)
+		}
+		for _, c := range [][]string{
+			{"systemctl", "start", "systemd-homed.service"},
+			{"mount", "--bind", "/mnt/home", "/home"},
+			{"mount", "--bind", "/mnt/etc/skel", "/etc/skel"},
+		} {
+			if err := run(150*time.Millisecond, c[0], c[1:]...); err != nil {
+				return res, err
+			}
+		}
+		if err := r.RunSecretEnv(ctx, "NEWPASSWORD", a.Password, "homectl", create...); err != nil {
+			return res, err
+		}
+		if err := pause(2500 * time.Millisecond); err != nil {
+			return res, err
+		}
+		for _, c := range [][]string{
+			{"homectl", "deactivate-all"},
+			{"umount", "/etc/skel"},
+			{"umount", "/home"},
+			{"homectl", "unregister", a.UserName},
+		} {
+			if err := run(150*time.Millisecond, c[0], c[1:]...); err != nil {
+				return res, err
+			}
+		}
+		res.Account = install.AccountResult{UserName: a.UserName}
+	}
 	step("Taking the first snapshot")
 	if err := run(300*time.Millisecond, "arch-chroot", "/mnt", "snapper", "--no-dbus", "-c", "root", "create", "--description", "Fresh install"); err != nil {
 		return res, err

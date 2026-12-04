@@ -89,6 +89,9 @@ func Run(ctx context.Context, cfg Config) (Outcome, error) {
 		m.intro.active = false
 	}
 	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	if fm, ok := final.(model); ok {
+		fm.answers.Password.Wipe()
+	}
 	if vt {
 		fmt.Print(VTResetSeq)
 	}
@@ -105,6 +108,7 @@ const (
 	stageHostname
 	stageTimezone
 	stageKeymap
+	stageAccount
 	stageConfirm
 	stageInstalling
 	stageDone
@@ -123,6 +127,7 @@ type model struct {
 	keymaps  list.Model
 	hostname textinput.Model
 	confirm  textinput.Model
+	account  accountForm
 
 	problem  string // inline error on the current screen
 	progress chan string
@@ -200,7 +205,7 @@ func newModel(ctx context.Context, cfg Config) model {
 
 	m := model{
 		ctx: ctx, cfg: cfg, disks: disks, zones: zones, keymaps: keymaps,
-		hostname: host, confirm: conf, width: 80, height: 24,
+		hostname: host, confirm: conf, account: newAccountForm(), width: 80, height: 24,
 		theme: theme, palette: paletteIndex(cfg.Palette), profile: colorprofile.TrueColor,
 		now: time.Now,
 	}
@@ -243,7 +248,12 @@ func (m *model) restyle() {
 		styleList(l, t)
 		l.Styles.Title = t.Faint
 	}
-	for _, in := range []*textinput.Model{&m.hostname, &m.confirm} {
+	inputs := []*textinput.Model{&m.hostname, &m.confirm}
+	for i := range m.account.inputs {
+		inputs = append(inputs, &m.account.inputs[i])
+		m.account.inputs[i].EchoCharacter = []rune(t.G.Mask)[0]
+	}
+	for _, in := range inputs {
 		s := in.Styles()
 		s.Focused.Text, s.Blurred.Text = t.Bright, t.Text
 		s.Focused.Placeholder, s.Blurred.Placeholder = t.Faint, t.Faint
@@ -358,6 +368,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.result, m.err = msg.res, msg.err
 		m.run.finish(msg.err, m.now())
+		// The install is over; the password is not needed again.
+		m.answers.Password.Wipe()
 		if msg.err != nil {
 			m.stage = stageFailed
 			m.outcome.Err = msg.err
@@ -380,7 +392,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case stageTimezone:
 		return m.updatePick(msg, &m.zones, func(v string) { m.answers.Timezone = v }, stageKeymap)
 	case stageKeymap:
-		return m.updatePick(msg, &m.keymaps, func(v string) { m.answers.Keymap = v }, stageConfirm)
+		return m.updatePick(msg, &m.keymaps, func(v string) { m.answers.Keymap = v }, stageAccount)
+	case stageAccount:
+		return m.updateAccount(msg)
 	case stageConfirm:
 		return m.updateConfirm(msg)
 	case stageDone, stageFailed:

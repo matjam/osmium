@@ -13,9 +13,8 @@ const confirmWord = "erase"
 func (m model) updateConfirm(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch {
 	case isKey(msg, "esc"):
-		m.enterStage(stageKeymap)
-		m.problem = ""
-		return m, m.kick()
+		m.confirm.Blur()
+		return m, m.enterAccount()
 	case isKey(msg, "enter"):
 		if strings.TrimSpace(strings.ToLower(m.confirm.Value())) != confirmWord {
 			m.problem = "Type the word erase to continue, or press Esc to go back."
@@ -67,6 +66,17 @@ func (m model) viewConfirm(w, h int) string {
 			t.kv("TIMEZONE", lw, t.Bright.Render(m.answers.Timezone)),
 			t.kv("KEYMAP", lw, t.Bright.Render(m.answers.Keymap)),
 		}
+	}
+	// The account: its name, never the password.
+	user := t.Bright.Render(m.answers.UserName)
+	if m.answers.RealName != "" {
+		user += t.Text.Render(" (" + m.answers.RealName + ")")
+	}
+	user += t.Faint.Render(" · administrator · encrypted home")
+	if inner >= 72 {
+		settings = append(settings, t.fit(t.Label.Render("USER ")+user, inner))
+	} else {
+		settings = append(settings, t.fit(t.kv("USER", lw, user), inner))
 	}
 	var crypt []string
 	if m.cfg.Encrypt {
@@ -130,5 +140,5 @@ func (m model) viewConfirm(w, h int) string {
 		// Too short for everything: the typed confirmation stays.
 		lines = append(lines[:max(avail-len(foot), 0)], foot...)
 	}
-	return m.panel(frameDanger, "! IRREVERSIBLE OPERATION !", "05", w, h, strings.Join(lines, "\n"))
+	return m.panel(frameDanger, "! IRREVERSIBLE OPERATION !", "06", w, h, strings.Join(lines, "\n"))
 }

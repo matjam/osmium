@@ -23,6 +23,11 @@ fi
 echo "OSMIUM-AUTOINSTALL: starting"
 "$installer" --answers "$answers" --log "$share/install.log"
 rc=$?
+# For the harness's checks: the live system's journal (which must not
+# hold the user's password) and its homed state (which must have
+# forgotten the user it created on the new disk).
+journalctl -b --no-pager > "$share/live-journal.txt" 2>&1
+homectl list > "$share/live-homes.txt" 2>&1
 echo "$rc" > "$share/result"
 sync
 echo "OSMIUM-AUTOINSTALL: finished rc=$rc"
