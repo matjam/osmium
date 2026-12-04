@@ -1,5 +1,7 @@
 // Command osmium-install installs Osmium. Run without flags on the live ISO
-// it is an interactive TUI; with --answers it installs unattended.
+// it is an interactive TUI; with --answers it installs unattended. With
+// --demo it shows the TUI on any machine against pretend disks and changes
+// nothing.
 package main
 
 import (
@@ -26,6 +28,8 @@ const (
 	defaultLog    = "/var/log/osmium-install.log"
 	defaultTarget = "/mnt"
 	sysClassTPM   = "/sys/class/tpm"
+	// paletteFile remembers the TUI palette for this boot.
+	paletteFile = "/run/osmium-install.palette"
 )
 
 type options struct {
@@ -34,6 +38,10 @@ type options struct {
 	target      string
 	iKnow       bool
 	dryRun      bool
+	demo        bool
+	demoFail    bool
+	noAnim      bool
+	palette     string
 }
 
 func main() {
@@ -43,6 +51,10 @@ func main() {
 	flag.StringVar(&o.target, "target", defaultTarget, "mount point for the new system")
 	flag.BoolVar(&o.iKnow, "i-know-what-im-doing", false, "allow running outside the Osmium live ISO (loop devices only)")
 	flag.BoolVar(&o.dryRun, "dry-run", false, "validate the answers file and print the plan; change nothing")
+	flag.BoolVar(&o.demo, "demo", false, "show the installer on this machine with pretend disks; nothing is executed or written")
+	flag.BoolVar(&o.demoFail, "demo-fail", false, "with --demo, make the pretend install fail")
+	flag.BoolVar(&o.noAnim, "no-anim", false, "turn off animations")
+	flag.StringVar(&o.palette, "palette", "", "colour palette: grid or phosphor (F2 switches)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -55,6 +67,11 @@ func main() {
 }
 
 func run(ctx context.Context, o options) error {
+	// The demo goes its own way before anything that could reach a disk
+	// is set up: it never builds a command runner.
+	if o.demo {
+		return runDemo(ctx, o)
+	}
 	env := disk.Environment{Live: disk.IsLive(), IKnowWhatImDoing: o.iKnow}
 	if !env.Live && !env.IKnowWhatImDoing && !o.dryRun {
 		return fmt.Errorf("%w: refusing to run (pass --i-know-what-im-doing with a loop device to test outside the ISO)", disk.ErrNotLive)
@@ -64,6 +81,7 @@ func run(ctx context.Context, o options) error {
 	}
 
 	logw := io.Discard
+	var feed *tui.LogFeed
 	if !o.dryRun {
 		if err := os.MkdirAll(filepath.Dir(o.logFile), 0o755); err != nil {
 			return fmt.Errorf("create log directory: %w", err)
@@ -74,6 +92,11 @@ func run(ctx context.Context, o options) error {
 		}
 		defer f.Close()
 		logw = f
+		if o.answersFile == "" {
+			// The TUI shows the log's tail as it is written.
+			feed = tui.NewLogFeed()
+			logw = io.MultiWriter(f, feed)
+		}
 	}
 	log := slog.New(slog.NewTextHandler(logw, nil))
 	runner := sysexec.New(log, logw)
@@ -108,11 +131,16 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	out, err := tui.Run(ctx, tui.Config{
-		Candidates: candidates,
-		Timezones:  catalog.Timezones(),
-		Keymaps:    catalog.Keymaps(),
-		Encrypt:    encrypt,
-		Install:    inst,
+		Candidates:  candidates,
+		Timezones:   catalog.Timezones(),
+		Keymaps:     catalog.Keymaps(),
+		Encrypt:     encrypt,
+		Install:     inst,
+		Version:     version(),
+		Log:         feed,
+		NoAnim:      o.noAnim,
+		Palette:     o.palette,
+		PaletteFile: paletteFile,
 	})
 	if err != nil {
 		return err

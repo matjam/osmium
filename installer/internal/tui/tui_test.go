@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/matjam/osmium/installer/internal/answers"
 	"github.com/matjam/osmium/installer/internal/disk"
 	"github.com/matjam/osmium/installer/internal/install"
+	"github.com/matjam/osmium/installer/internal/sysinfo"
 )
 
 func key(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
@@ -24,7 +24,8 @@ func typeText(m tea.Model, s string) tea.Model {
 }
 
 // drain runs cmd and every command it leads to, feeding messages back,
-// until nothing is left. Spinner ticks are dropped so it terminates.
+// until nothing is left. Animation and clock ticks are dropped so it
+// terminates.
 func drain(t *testing.T, m tea.Model, cmd tea.Cmd) tea.Model {
 	t.Helper()
 	queue := []tea.Cmd{cmd}
@@ -40,7 +41,8 @@ func drain(t *testing.T, m tea.Model, cmd tea.Cmd) tea.Model {
 		case tea.BatchMsg:
 			queue = append(queue, msg...)
 		default:
-			if _, tick := msg.(spinner.TickMsg); tick {
+			switch msg.(type) {
+			case tickMsg, clockMsg, loadMsg:
 				continue
 			}
 			var next tea.Cmd
@@ -63,6 +65,9 @@ func testConfig(install InstallFunc) Config {
 		Keymaps:   []string{"de-latin1", "us"},
 		Encrypt:   true,
 		Install:   install,
+		NoAnim:    true,
+		SysInfo:   func(context.Context) sysinfo.Info { return sysinfo.Info{} },
+		Load:      func() sysinfo.Load { return sysinfo.Load{} },
 	}
 }
 
@@ -143,8 +148,8 @@ func TestFlow(t *testing.T) {
 	if got != want {
 		t.Errorf("answers = %+v, want %+v", got, want)
 	}
-	if progressSeen != 2 || len(mm.steps) != 2 {
-		t.Errorf("steps = %v", mm.steps)
+	if progressSeen != 2 || len(mm.run.steps) != 2 {
+		t.Errorf("steps = %+v", mm.run.steps)
 	}
 	if !strings.Contains(mm.render(), "rk-123") {
 		t.Error("recovery key not shown")
