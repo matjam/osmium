@@ -205,12 +205,15 @@ func HomedConf() string {
 
 // HomedFirstbootDropIn overrides systemd-homed-firstboot.service so the
 // user created at first boot gets online discard (homed.conf has no
-// setting for it) and wheel membership (for sudo).
+// setting for it) and wheel membership (for sudo), and so first boot
+// cannot finish without a user: homectl firstboot accepts an empty name
+// as "skip", and with root locked that would leave a machine nobody can
+// log in to. The prompt repeats until homed manages at least one home.
 func HomedFirstbootDropIn() string {
 	return `# Written by the Osmium installer.
 [Service]
 ExecStart=
-ExecStart=homectl firstboot --prompt-new-user --prompt-shell=no --prompt-groups=no --mute-console=yes --luks-discard=yes --member-of=wheel
+ExecStart=/bin/sh -c 'until homectl list --no-legend 2>/dev/null | grep -q .; do homectl firstboot --prompt-new-user --prompt-shell=no --prompt-groups=no --mute-console=yes --luks-discard=yes --member-of=wheel || sleep 2; homectl list --no-legend 2>/dev/null | grep -q . || echo "Osmium needs a user account to finish setting up."; done'
 `
 }
 

@@ -128,8 +128,19 @@ def main():
 
     if args.prompt_user:
         # The prompts the user sees at first boot: name, then password twice.
+        # An empty name first: Osmium must ask again rather than finish
+        # first boot with no account.
         try:
             s.expect([r"Please enter user name to create"], args.boot_timeout, fail=BOOT_PROMPTS[:-2])
+            time.sleep(1)
+            s.line("")
+            s.expect([r"needs a user account"], 60)
+            s.expect([r"Please enter user name to create"], 60)
+        except Exception as e:  # noqa: BLE001
+            check("first boot refuses to finish without a user", False, str(e))
+            return 1
+        check("first boot refuses to finish without a user", True)
+        try:
             time.sleep(1)
             s.line(args.user)
             for _ in range(2):
