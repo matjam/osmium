@@ -6,6 +6,7 @@ pkgrel=1
 pkgdesc='Osmium boot chain: Limine with Secure Boot, snapshot entries, TPM reseal'
 arch=(x86_64)
 license=('LicenseRef-Osmium')
+options=(!debug)
 depends=(limine sbctl efibootmgr systemd mkinitcpio tpm2-tss)
 makedepends=(go)
 optdepends=('snapper: boot entries for snapshots')

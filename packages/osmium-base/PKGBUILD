@@ -6,6 +6,7 @@ pkgrel=1
 pkgdesc='Osmium base system: the package set and the configuration every Osmium machine shares'
 arch=(x86_64)
 license=('LicenseRef-Osmium')
+options=(!debug)
 depends=(
   base linux linux-firmware amd-ucode intel-ucode
   btrfs-progs cryptsetup dosfstools tpm2-tss

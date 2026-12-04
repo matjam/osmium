@@ -6,6 +6,7 @@ pkgrel=1
 pkgdesc='Osmium packaging key, trusted by pacman'
 arch=(any)
 license=('LicenseRef-Osmium')
+options=(!debug)
 depends=(pacman)
 install=osmium-keyring.install
 source=("osmium-${pkgver}.tar.gz")
