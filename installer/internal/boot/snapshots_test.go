@@ -153,11 +153,11 @@ func TestSnapshotCmdline(t *testing.T) {
 		name, main, want string
 	}{
 		{"encrypted", "root=/dev/mapper/root rootflags=subvol=/@ rw console=ttyS0",
-			"root=/dev/mapper/root rootflags=subvol=/@snapshots/7/snapshot rw console=ttyS0 systemd.volatile=overlay"},
+			"root=/dev/mapper/root rootflags=subvol=/@snapshots/7/snapshot rw console=ttyS0 systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
 		{"other rootflags kept", "root=UUID=x rootflags=compress=zstd,subvolid=256 rw",
-			"root=UUID=x rootflags=compress=zstd,subvol=/@snapshots/7/snapshot rw systemd.volatile=overlay"},
-		{"no rootflags", "root=UUID=x rw", "root=UUID=x rw rootflags=subvol=/@snapshots/7/snapshot systemd.volatile=overlay"},
-		{"volatile not doubled", "root=UUID=x systemd.volatile=state", "root=UUID=x rootflags=subvol=/@snapshots/7/snapshot systemd.volatile=overlay"},
+			"root=UUID=x rootflags=compress=zstd,subvol=/@snapshots/7/snapshot rw systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
+		{"no rootflags", "root=UUID=x rw", "root=UUID=x rw rootflags=subvol=/@snapshots/7/snapshot systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
+		{"volatile not doubled", "root=UUID=x systemd.volatile=state", "root=UUID=x rootflags=subvol=/@snapshots/7/snapshot systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestBlockRoundTrip(t *testing.T) {
 		t.Errorf("conf with block:\n%s", withBlock)
 	}
 	if !strings.Contains(withBlock, "//2  post  pacman -S linux\n    protocol: linux\n    path: boot():/osmium/snapshots/vmlinuz-a\n"+
-		"    cmdline: root=/dev/mapper/root rootflags=subvol=/@snapshots/2/snapshot rw systemd.volatile=overlay\n") {
+		"    cmdline: root=/dev/mapper/root rootflags=subvol=/@snapshots/2/snapshot rw systemd.volatile=overlay systemd.mask=systemd-remount-fs.service\n") {
 		t.Errorf("entry 2 not rendered as expected:\n%s", withBlock)
 	}
 	// Idempotent, the main cmdline is still the main entry's, and a hand

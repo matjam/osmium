@@ -273,13 +273,14 @@ func (e SnapshotEntry) Title() string {
 
 // SnapshotCmdline derives a snapshot entry's kernel command line from the
 // main entry's: the root subvolume becomes the snapshot's, and the root
-// gets a tmpfs overlay because the snapshot is read-only.
+// gets a tmpfs overlay because the snapshot is read-only, and
+// systemd-remount-fs is masked.
 func SnapshotCmdline(main string, number int) string {
 	subvol := fmt.Sprintf("subvol=/@snapshots/%d/snapshot", number)
 	var out []string
 	found := false
 	for _, f := range strings.Fields(main) {
-		if strings.HasPrefix(f, "systemd.volatile=") {
+		if strings.HasPrefix(f, "systemd.volatile=") || f == "systemd.mask=systemd-remount-fs.service" {
 			continue
 		}
 		if v, ok := strings.CutPrefix(f, "rootflags="); ok {
@@ -297,7 +298,9 @@ func SnapshotCmdline(main string, number int) string {
 	if !found {
 		out = append(out, "rootflags="+subvol)
 	}
-	return strings.Join(append(out, "systemd.volatile=overlay"), " ")
+	// systemd-remount-fs would remount / with the fstab's btrfs options,
+	// which the overlay root does not take.
+	return strings.Join(append(out, "systemd.volatile=overlay", "systemd.mask=systemd-remount-fs.service"), " ")
 }
 
 // MainCmdline returns the cmdline of the first top-level entry in conf

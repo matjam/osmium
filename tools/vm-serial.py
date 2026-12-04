@@ -326,8 +326,9 @@ def check_snapshot_boot(s, sudo, num):
     ok &= check("/ is the snapshot's content (the later marker is absent)", "MARKER" not in out, out)
     rc, out = sudo("touch /etc/osmium-snapshot-write && echo WROTE")
     ok &= check("the snapshot boot is writable (changes go to tmpfs)", "WROTE" in out, out)
-    rc, out = s.run("systemctl --failed --no-legend --plain")
-    print("failed units:", out.strip() or "none")
+    rc, out = s.run("systemctl --failed --no-legend --plain | tee /dev/stderr | wc -l")
+    count = re.search(r"(\d+)\s*$", out)
+    ok &= check("no failed units in the snapshot boot", count is not None and count.group(1) == "0", out)
     return ok
 
 
