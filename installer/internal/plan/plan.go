@@ -47,7 +47,7 @@ type Subvolume struct {
 
 // Subvolumes is the root file system layout. @ must stay first: it is
 // mounted before the others are created under it. @snapshots is where
-// snapper keeps root snapshots (milestone 2+).
+// snapper keeps root snapshots.
 var Subvolumes = []Subvolume{
 	{Name: "@", Mount: "/"},
 	{Name: "@home", Mount: "/home"},
@@ -61,7 +61,8 @@ var Subvolumes = []Subvolume{
 var Packages = []string{
 	"base", "linux", "linux-firmware", "amd-ucode", "intel-ucode",
 	"btrfs-progs", "cryptsetup", "dosfstools", "tpm2-tss",
-	"limine", "efibootmgr",
+	"limine", "efibootmgr", "sbctl",
+	"snapper", "snap-pac",
 	"networkmanager", "sudo", "zram-generator",
 	"man-db", "nano", "less",
 }
@@ -73,6 +74,7 @@ var EnabledUnits = []string{
 	"systemd-homed-firstboot.service",
 	"systemd-timesyncd.service",
 	"fstrim.timer",
+	"snapper-cleanup.timer",
 }
 
 // MaskedUnits are masked in the installed system. systemd-firstboot would

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/matjam/osmium/installer/internal/boot"
 	"github.com/matjam/osmium/installer/internal/plan"
 )
 
@@ -67,11 +69,24 @@ func (in *Installer) configure(ctx context.Context, p plan.Plan, u UUIDs) error 
 		{"etc/systemd/system/systemd-homed-firstboot.service.d/osmium.conf", plan.HomedFirstbootDropIn(), 0o644},
 		{"etc/sudoers.d/10-osmium-wheel", plan.SudoersWheel(), 0o440},
 		{"etc/systemd/zram-generator.conf", plan.ZramConf(), 0o644},
+		{"etc/pacman.d/mirrorlist", plan.Mirrorlist(), 0o644},
+		{"etc/snapper/configs/" + plan.SnapperConfigName, plan.SnapperRootConfig(), 0o640},
+		{"etc/conf.d/snapper", plan.SnapperConfD(), 0o644},
 	}
 	for _, f := range files {
 		if err := in.writeFile(f.rel, f.content, f.mode); err != nil {
 			return err
 		}
+	}
+	for _, f := range plan.BootChainFiles() {
+		if err := in.writeSystemFile(f); err != nil {
+			return err
+		}
+	}
+	// snapper wants /.snapshots readable by root only; SYNC_ACL then
+	// grants the allowed groups access.
+	if err := os.Chmod(filepath.Join(in.target, ".snapshots"), 0o750); err != nil {
+		return fmt.Errorf("chmod /.snapshots: %w", err)
 	}
 
 	localtime := filepath.Join(in.target, "etc/localtime")
@@ -84,7 +99,8 @@ func (in *Installer) configure(ctx context.Context, p plan.Plan, u UUIDs) error 
 	}
 
 	in.step(ctx, "Enabling services")
-	if err := in.run.Run(ctx, "systemctl", append([]string{"--root=" + in.target, "enable"}, plan.EnabledUnits...)...); err != nil {
+	units := append(slices.Clone(plan.EnabledUnits), plan.BootChainUnits...)
+	if err := in.run.Run(ctx, "systemctl", append([]string{"--root=" + in.target, "enable"}, units...)...); err != nil {
 		return fmt.Errorf("enable units: %w", err)
 	}
 	if err := in.run.Run(ctx, "systemctl", append([]string{"--root=" + in.target, "mask"}, plan.MaskedUnits...)...); err != nil {
@@ -103,26 +119,32 @@ func (in *Installer) configure(ctx context.Context, p plan.Plan, u UUIDs) error 
 	return nil
 }
 
-// installBootloader installs Limine on the ESP with its config and adds a
-// firmware boot entry for it.
+// installBootloader writes limine.conf, then has osmium-boot (copied into
+// the new system) create the machine's Secure Boot keys, hash the kernel
+// and initramfs into limine.conf, and install Limine at both its locations
+// with the config hash enrolled and signed. It also adds a firmware boot
+// entry for Limine.
 func (in *Installer) installBootloader(ctx context.Context, p plan.Plan, u UUIDs) error {
 	in.step(ctx, "Installing the Limine boot loader")
-	efiDir := filepath.Join("boot", plan.LimineEFIDir)
-	src, err := os.ReadFile(filepath.Join(in.target, plan.LimineEFISource))
-	if err != nil {
-		return fmt.Errorf("read Limine EFI binary: %w", err)
-	}
-	if err := in.writeFile(filepath.Join(efiDir, plan.LimineEFIName), string(src), 0o644); err != nil {
-		return err
-	}
 	conf := plan.DefaultLimineConfig(p.KernelCmdline(u.Btrfs)).Render()
-	if err := in.writeFile(filepath.Join(efiDir, plan.LimineConfName), conf, 0o644); err != nil {
+	if err := in.writeFile(filepath.Join("boot", plan.LimineConfName), conf, 0o644); err != nil {
 		return err
+	}
+	tool, err := os.ReadFile(in.BootTool)
+	if err != nil {
+		return fmt.Errorf("read osmium-boot: %w", err)
+	}
+	if err := in.writeFile(plan.BootTool, string(tool), 0o755); err != nil {
+		return err
+	}
+	in.step(ctx, "Signing the boot loader for Secure Boot")
+	if err := in.chroot(ctx, plan.BootTool, "setup"); err != nil {
+		return fmt.Errorf("set up the signed boot chain: %w", err)
 	}
 
 	// The fallback path boots without NVRAM; the entry makes it explicit
 	// and named. A firmware that refuses NVRAM writes is not fatal.
-	if _, err := os.Stat("/sys/firmware/efi/efivars"); err != nil {
+	if _, err := os.Stat(in.EFIVars); err != nil {
 		in.log.WarnContext(ctx, "no EFI variables; skipping firmware boot entry")
 		return nil
 	}
@@ -139,6 +161,59 @@ func (in *Installer) installBootloader(ctx context.Context, p plan.Plan, u UUIDs
 	if err := in.run.Run(ctx, "efibootmgr", "--quiet", "--create", "--disk", p.Disk, "--part", "1",
 		"--label", plan.BootEntryLabel, "--loader", plan.LimineLoaderPath); err != nil {
 		in.log.WarnContext(ctx, "cannot create firmware boot entry", "err", err)
+	}
+	return nil
+}
+
+// enrollSecureBoot enrols the machine's keys into firmware when it is in
+// Setup Mode. The installer cannot put firmware into Setup Mode; otherwise
+// the system is left signed and osmium-secureboot-enroll does this later.
+// A failed enrolment is reported, not fatal: the system still boots with
+// Secure Boot off.
+func (in *Installer) enrollSecureBoot(ctx context.Context) (SecureBootResult, error) {
+	fw, err := boot.ReadFirmware(in.EFIVars)
+	if err != nil {
+		return SecureBootResult{}, err
+	}
+	res := SecureBootResult{Capable: fw.UEFI && fw.SecureBootCapable}
+	in.log.InfoContext(ctx, "firmware", "uefi", fw.UEFI, "secure_boot_capable", fw.SecureBootCapable,
+		"secure_boot", fw.SecureBoot, "setup_mode", fw.SetupMode)
+	if !res.Capable || !fw.SetupMode {
+		return res, nil
+	}
+	in.step(ctx, "Enrolling Secure Boot keys (firmware is in Setup Mode)")
+	if err := in.chroot(ctx, plan.BootTool, "enroll-keys", "--no-reseal"); err != nil {
+		in.log.WarnContext(ctx, "Secure Boot key enrolment failed", "err", err)
+		res.EnrollError = err.Error()
+		return res, nil
+	}
+	res.Enrolled = true
+	return res, nil
+}
+
+// snapshot takes the first root snapshot, of the system as installed.
+func (in *Installer) snapshot(ctx context.Context) error {
+	in.step(ctx, "Taking the first snapshot")
+	if err := in.chroot(ctx, "snapper", "--no-dbus", "-c", plan.SnapperConfigName,
+		"create", "--description", "Fresh install"); err != nil {
+		return fmt.Errorf("create first snapshot: %w", err)
+	}
+	return nil
+}
+
+// writeSystemFile writes f into the target.
+func (in *Installer) writeSystemFile(f plan.SystemFile) error {
+	rel := strings.TrimPrefix(f.Path, "/")
+	if f.Symlink == "" {
+		return in.writeFile(rel, f.Content, os.FileMode(f.Mode))
+	}
+	path := filepath.Join(in.target, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create directory for %s: %w", rel, err)
+	}
+	_ = os.Remove(path)
+	if err := os.Symlink(f.Symlink, path); err != nil {
+		return fmt.Errorf("symlink %s: %w", rel, err)
 	}
 	return nil
 }

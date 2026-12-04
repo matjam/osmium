@@ -433,6 +433,7 @@ func (m model) renderDone() string {
 		b.WriteString("You need it only if the computer stops unlocking its disk by itself\n")
 		b.WriteString("(for example after a firmware or Secure Boot change).\n\n")
 	}
+	b.WriteString(install.SecureBootSummary(m.result.SecureBoot) + "\n\n")
 	b.WriteString("Remove the installation media. At first boot you will be asked to create\n")
 	b.WriteString("your user; your home directory is encrypted with that password.\n\n")
 	b.WriteString(dimStyle.Render("Enter to reboot, q to exit to a shell"))

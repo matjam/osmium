@@ -70,6 +70,25 @@ func TestHasTPM2(t *testing.T) {
 	}
 }
 
+// fakeEFIVars makes an efivarfs-like directory with the Secure Boot
+// variables.
+func fakeEFIVars(t *testing.T, secureBoot, setupMode bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name string, v bool) {
+		b := []byte{6, 0, 0, 0, 0}
+		if v {
+			b[4] = 1
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+"-8be4df61-93ca-11d2-aa0d-00e098032b8c"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("SecureBoot", secureBoot)
+	write("SetupMode", setupMode)
+	return dir
+}
+
 // fakeRunner records commands and fakes the outputs install reads.
 type fakeRunner struct {
 	target string
@@ -123,17 +142,23 @@ func (f *fakeRunner) index(prefix string) int {
 
 func TestInstall(t *testing.T) {
 	tests := []struct {
-		name    string
-		encrypt bool
+		name      string
+		encrypt   bool
+		setupMode bool
 	}{
-		{"tpm2 encrypted", true},
-		{"no tpm plain", false},
+		{"tpm2 encrypted", true, false},
+		{"no tpm plain", false, false},
+		{"tpm2 encrypted, firmware in setup mode", true, true},
+		{"no tpm plain, firmware in setup mode", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			target, keyDir := t.TempDir(), t.TempDir()
 			fr := &fakeRunner{target: target}
 			in := New(fr, slog.New(slog.NewTextHandler(io.Discard, nil)), target, keyDir)
+			in.BootTool = filepath.Join(t.TempDir(), "osmium-boot")
+			os.WriteFile(in.BootTool, []byte("ELF-osmium-boot"), 0o755)
+			in.EFIVars = fakeEFIVars(t, false, tt.setupMode)
 			var steps []string
 			in.Progress = func(s string) { steps = append(steps, s) }
 			p := plan.Plan{Disk: "/dev/vda", Hostname: "box", Timezone: "Europe/London", Keymap: "us", Encrypt: tt.encrypt}
@@ -171,13 +196,32 @@ func TestInstall(t *testing.T) {
 						t.Errorf("missing command %q", c)
 					}
 				}
-				if !slices.ContainsFunc(fr.cmds, func(c string) bool {
-					return strings.Contains(c, "--tpm2-device=auto --tpm2-pcrs=7 /dev/vda2")
-				}) {
-					t.Error("TPM2 not enrolled with PCR 7")
+				// Sealed to PCR 7 normally; to no PCRs, with the reseal
+				// marker, when Secure Boot keys were enrolled (PCR 7 at
+				// first boot differs from now).
+				wantSeal := "--tpm2-device=auto --tpm2-pcrs=7 /dev/vda2"
+				if tt.setupMode {
+					wantSeal = "--tpm2-device=auto --tpm2-pcrs= /dev/vda2"
 				}
-				if fr.index("cryptsetup luksRemoveKey") < fr.index("systemd-cryptenroll") {
-					t.Error("temporary key removed before enrolment")
+				seal := slices.IndexFunc(fr.cmds, func(c string) bool { return strings.HasSuffix(c, wantSeal) })
+				if seal < 0 {
+					t.Errorf("TPM2 not enrolled with %q", wantSeal)
+				}
+				if fr.index("cryptsetup luksRemoveKey") < seal {
+					t.Error("temporary key removed before TPM2 enrolment")
+				}
+				if tt.setupMode && seal < fr.index("arch-chroot "+target+" /usr/local/bin/osmium-boot enroll-keys") {
+					t.Error("TPM2 sealed before the Secure Boot keys were enrolled")
+				}
+				marker, err := os.ReadFile(filepath.Join(target, "var/lib/osmium/tpm-reseal-pending"))
+				if tt.setupMode && (err != nil || strings.TrimSpace(string(marker)) != "/dev/disk/by-uuid/uuid-of-vda2") {
+					t.Errorf("reseal marker = %q, %v", marker, err)
+				}
+				if !tt.setupMode && err == nil {
+					t.Error("reseal marker written without Secure Boot enrolment")
+				}
+				if res.SecureBoot.Enrolled != tt.setupMode || !res.SecureBoot.Capable {
+					t.Errorf("secure boot result = %+v", res.SecureBoot)
 				}
 				ct, err := os.ReadFile(filepath.Join(target, "etc/crypttab.initramfs"))
 				if err != nil || !strings.Contains(string(ct), "UUID=uuid-of-vda2") {
@@ -210,7 +254,55 @@ func TestInstall(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(target, "etc/machine-id")); !os.IsNotExist(err) {
 				t.Error("machine-id not removed")
 			}
-			lc, err := os.ReadFile(filepath.Join(target, "boot/EFI/BOOT/limine.conf"))
+			// Secure Boot: keys and signed Limine always, enrolment only
+			// in Setup Mode, and never with the TPM step of enroll-keys.
+			if !fr.has("arch-chroot " + target + " /usr/local/bin/osmium-boot setup") {
+				t.Error("osmium-boot setup not run")
+			}
+			enroll := "arch-chroot " + target + " /usr/local/bin/osmium-boot enroll-keys --no-reseal"
+			if fr.has(enroll) != tt.setupMode {
+				t.Errorf("enroll-keys run = %v, want %v", fr.has(enroll), tt.setupMode)
+			}
+			if b, err := os.ReadFile(filepath.Join(target, "usr/local/bin/osmium-boot")); err != nil || string(b) != "ELF-osmium-boot" {
+				t.Errorf("osmium-boot not copied: %q, %v", b, err)
+			}
+			if !fr.has("efibootmgr --quiet --create --disk /dev/vda --part 1 --label Osmium --loader \\EFI\\limine\\BOOTX64.EFI") {
+				t.Errorf("firmware boot entry not created for EFI/limine: %v", fr.cmds)
+			}
+			for _, f := range plan.BootChainFiles() {
+				st, err := os.Lstat(filepath.Join(target, f.Path))
+				if err != nil {
+					t.Errorf("boot chain file %s: %v", f.Path, err)
+					continue
+				}
+				if f.Symlink != "" {
+					if dst, _ := os.Readlink(filepath.Join(target, f.Path)); dst != f.Symlink {
+						t.Errorf("%s -> %q, want %q", f.Path, dst, f.Symlink)
+					}
+				} else if st.Mode().Perm() != os.FileMode(f.Mode) {
+					t.Errorf("%s mode %v, want %o", f.Path, st.Mode().Perm(), f.Mode)
+				}
+			}
+
+			// Snapper, and the first snapshot after everything else.
+			if b, err := os.ReadFile(filepath.Join(target, "etc/snapper/configs/root")); err != nil || !strings.Contains(string(b), `SUBVOLUME="/"`) {
+				t.Errorf("snapper config = %q, %v", b, err)
+			}
+			if b, err := os.ReadFile(filepath.Join(target, "etc/conf.d/snapper")); err != nil || !strings.Contains(string(b), `SNAPPER_CONFIGS="root"`) {
+				t.Errorf("snapper conf.d = %q, %v", b, err)
+			}
+			if st, err := os.Stat(filepath.Join(target, ".snapshots")); err != nil || st.Mode().Perm() != 0o750 {
+				t.Errorf("/.snapshots = %v, %v", st, err)
+			}
+			snap := fr.index("arch-chroot " + target + " snapper --no-dbus -c root create")
+			if snap < 0 || snap < fr.index("cryptsetup luksRemoveKey") || snap > fr.index("umount --recursive") {
+				t.Error("first snapshot not taken at the end of the install")
+			}
+			if b, err := os.ReadFile(filepath.Join(target, "etc/pacman.d/mirrorlist")); err != nil || string(b) != plan.Mirrorlist() {
+				t.Errorf("mirrorlist = %q, %v", b, err)
+			}
+
+			lc, err := os.ReadFile(filepath.Join(target, "boot/limine.conf"))
 			if err != nil {
 				t.Fatal(err)
 			}

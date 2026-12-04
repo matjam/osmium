@@ -5,24 +5,31 @@ import (
 	"strings"
 )
 
-// Limine install locations on the ESP. Limine is installed at the UEFI
-// removable-media fallback path so it boots even if the firmware forgets
-// its NVRAM entry, and Limine looks for limine.conf next to its EFI
-// executable first.
+// Limine install locations on the ESP (mounted at /boot). Limine is
+// installed twice: at EFI/limine, which the firmware boot entry names, and
+// at the UEFI removable-media fallback path, so it boots even if the
+// firmware forgets its NVRAM entry. Both copies read one limine.conf at the
+// ESP root, which is on Limine's search path from either location (the
+// directory of the executable is tried first, and holds no config).
+// Both copies carry the enrolled hash of that config and are signed for
+// Secure Boot by osmium-boot.
 const (
 	LimineEFISource = "/usr/share/limine/BOOTX64.EFI" // inside the target
-	LimineEFIDir    = "EFI/BOOT"
-	LimineEFIName   = "BOOTX64.EFI"
-	LimineConfName  = "limine.conf"
-	// LimineLoaderPath is the loader path as efibootmgr wants it.
-	LimineLoaderPath = `\EFI\BOOT\BOOTX64.EFI`
+	// LimineConfName is limine.conf's path relative to the ESP root.
+	LimineConfName = "limine.conf"
+	// LimineLoaderPath is the firmware boot entry's loader path.
+	LimineLoaderPath = `\EFI\limine\BOOTX64.EFI`
 	// BootEntryLabel is the firmware boot entry name.
 	BootEntryLabel = "Osmium"
 )
 
+// LimineEFIPaths are where Limine is installed, relative to the ESP root.
+var LimineEFIPaths = []string{"EFI/limine/BOOTX64.EFI", "EFI/BOOT/BOOTX64.EFI"}
+
 // BootFile is a file Limine loads from the ESP. Hash, when set, is the
-// BLAKE2B checksum Limine verifies once its config hash is enrolled for
-// Secure Boot (milestone 2); empty means no check.
+// BLAKE2B checksum Limine verifies; under Secure Boot with an enrolled
+// config hash every file must have one. The installer renders the config
+// without hashes and osmium-boot fills them in.
 type BootFile struct {
 	Path string // relative to the ESP root, e.g. vmlinuz-linux
 	Hash string

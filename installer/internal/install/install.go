@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/matjam/osmium/installer/internal/boot"
 	"github.com/matjam/osmium/installer/internal/plan"
 )
 
@@ -26,6 +28,21 @@ type Result struct {
 	Encrypted bool
 	// RecoveryKey unlocks root if the TPM refuses. Empty when unencrypted.
 	RecoveryKey string
+	SecureBoot  SecureBootResult
+}
+
+// SecureBootResult says what happened to Secure Boot. Limine is always
+// installed signed with the machine's own keys and with its config hash
+// enrolled; what varies is whether the keys reached the firmware.
+type SecureBootResult struct {
+	// Capable is false when the firmware has no Secure Boot support.
+	Capable bool
+	// Enrolled is true when the firmware was in Setup Mode and the keys
+	// were enrolled: Secure Boot is on from the first boot.
+	Enrolled bool
+	// EnrollError is set when the firmware was in Setup Mode but
+	// enrolment failed.
+	EnrollError string
 }
 
 // Installer carries out a plan against the disk named in it. Callers
@@ -36,6 +53,10 @@ type Installer struct {
 	log    *slog.Logger
 	target string // mount point of the new system, normally /mnt
 	keyDir string // tmpfs directory for the temporary LUKS key file
+	// BootTool is the osmium-boot binary copied into the new system.
+	BootTool string
+	// EFIVars is where efivarfs is mounted.
+	EFIVars string
 	// Progress, if set, is called with a short description as each step
 	// starts.
 	Progress func(step string)
@@ -43,7 +64,8 @@ type Installer struct {
 
 // New returns an installer that mounts the new system at target.
 func New(run Runner, log *slog.Logger, target, keyDir string) *Installer {
-	return &Installer{run: run, log: log, target: target, keyDir: keyDir}
+	return &Installer{run: run, log: log, target: target, keyDir: keyDir,
+		BootTool: plan.BootTool, EFIVars: boot.EFIVarsDir}
 }
 
 func (in *Installer) step(ctx context.Context, s string) {
@@ -65,8 +87,13 @@ func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err 
 	if err := in.partition(ctx, p); err != nil {
 		return res, err
 	}
+	var keyFile string
 	if p.Encrypt {
-		key, err := in.setupLUKS(ctx, p)
+		var key string
+		key, keyFile, err = in.setupLUKS(ctx, p)
+		if keyFile != "" {
+			defer os.Remove(keyFile)
+		}
 		if err != nil {
 			return res, err
 		}
@@ -91,6 +118,25 @@ func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err 
 		return res, err
 	}
 	if err := in.installBootloader(ctx, p, uuids); err != nil {
+		return res, err
+	}
+	res.SecureBoot, err = in.enrollSecureBoot(ctx)
+	if err != nil {
+		return res, err
+	}
+	if p.Encrypt {
+		if err := in.sealTPM(ctx, p, keyFile, res.SecureBoot.Enrolled); err != nil {
+			return res, err
+		}
+		if res.SecureBoot.Enrolled {
+			t := boot.New(in.run, in.log, io.Discard)
+			t.Root = in.target
+			if err := t.WriteResealMarker("/dev/disk/by-uuid/" + uuids.LUKS); err != nil {
+				return res, err
+			}
+		}
+	}
+	if err := in.snapshot(ctx); err != nil {
 		return res, err
 	}
 	in.step(ctx, "Unmounting")
@@ -272,4 +318,28 @@ func writeTemp(dir, pattern, content string) (string, error) {
 		return "", fmt.Errorf("close %s: %w", f.Name(), err)
 	}
 	return f.Name(), nil
+}
+
+// SecureBootSummary tells the user where Secure Boot stands after the
+// install.
+func SecureBootSummary(sb SecureBootResult) string {
+	switch {
+	case !sb.Capable:
+		return "This firmware has no Secure Boot support. Limine still checks the kernel\n" +
+			"and initramfs against the hashes in its configuration."
+	case sb.Enrolled:
+		return "Secure Boot keys were enrolled: Secure Boot is on from the first boot.\n" +
+			"The first boot binds the disk key to it; no password is needed."
+	case sb.EnrollError != "":
+		return "The firmware is in Setup Mode, but enrolling Secure Boot keys failed:\n" +
+			"  " + sb.EnrollError + "\n" +
+			"The system is signed and boots with Secure Boot off. To try again later,\n" +
+			"run: sudo osmium-secureboot-enroll"
+	default:
+		return "The boot loader is signed with this machine's own Secure Boot keys, but\n" +
+			"the firmware is not in Setup Mode, so they are not enrolled yet. To turn\n" +
+			"Secure Boot on: put the firmware in Setup Mode (\"Reset to Setup Mode\" or\n" +
+			"\"Clear Secure Boot keys\" in its settings), boot Osmium, and run:\n" +
+			"  sudo osmium-secureboot-enroll"
+	}
 }
