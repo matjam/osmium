@@ -1,0 +1,18 @@
+[Unit]
+Description=Osmium unattended install (test harness)
+Documentation=file:///usr/local/bin/osmium-autoinstall
+# Runs only when the VM test passes the answers file as a system credential.
+ConditionCredential=osmium.answers
+Wants=network-online.target
+After=network-online.target pacman-init.service systemd-timesyncd.service
+Requires=pacman-init.service
+
+[Service]
+Type=oneshot
+ImportCredential=osmium.answers
+ExecStart=/usr/local/bin/osmium-autoinstall
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

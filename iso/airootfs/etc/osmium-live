@@ -1,0 +1,4 @@
+# Marker: this system is the Osmium live installer ISO.
+# osmium-install refuses to touch disks unless this file exists
+# (or it is run with --i-know-what-im-doing against a loop device).
+OSMIUM_LIVE=1

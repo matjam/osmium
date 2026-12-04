@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Unattended install driven by the VM test harness (tools/vm-test).
+# The answers file arrives as the system credential "osmium.answers".
+# If the harness shares a 9p directory tagged "osmium-test", results
+# (exit status, log, recovery key) are written there for the host to read.
+set -uo pipefail
+
+answers="${CREDENTIALS_DIRECTORY:?}/osmium.answers"
+share=/run/osmium-test
+
+mkdir -p "$share"
+if grep -qsx osmium-test /sys/bus/virtio/drivers/9pnet_virtio/*/mount_tag; then
+    mount -t 9p -o trans=virtio,version=9p2000.L osmium-test "$share" || echo "osmium-autoinstall: cannot mount 9p share" >&2
+fi
+
+echo "OSMIUM-AUTOINSTALL: starting"
+osmium-install --answers "$answers" --log "$share/install.log"
+rc=$?
+echo "$rc" > "$share/result"
+sync
+echo "OSMIUM-AUTOINSTALL: finished rc=$rc"
+umount "$share" 2>/dev/null
+systemctl poweroff

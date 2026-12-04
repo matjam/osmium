@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build the Osmium installer ISO into out/.
+#
+#   tools/build-iso
+#
+# Compiles the installer, assembles the archiso profile from iso/ into
+# work/profile, and runs mkarchiso (needs root, via sudo). Packages are
+# cached in work/pkgcache so rebuilds don't re-download and the host's
+# pacman cache is left alone.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$repo/work"
+out="$repo/out"
+build_timeout="${OSMIUM_ISO_TIMEOUT:-3600}"
+
+mkdir -p "$work" "$out" "$work/pkgcache"
+
+echo "==> Building osmium-install"
+(cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$work/osmium-install" ./cmd/osmium-install)
+
+echo "==> Assembling profile"
+rm -rf "$work/profile"
+cp -a "$repo/iso" "$work/profile"
+install -Dm755 "$work/osmium-install" "$work/profile/airootfs/usr/local/bin/osmium-install"
+sed -i "s|@PKGCACHE@|$work/pkgcache/|" "$work/profile/pacman.conf"
+
+echo "==> Running mkarchiso"
+sudo rm -rf "$work/archiso"
+sudo timeout "$build_timeout" mkarchiso -v -w "$work/archiso" -o "$out" "$work/profile"
+sudo chown "$(id -u):$(id -g)" "$out"/*.iso
+sudo rm -rf "$work/archiso"
+ls -l "$out"/*.iso

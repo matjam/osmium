@@ -1,0 +1,30 @@
+# Live environment
+base
+linux
+linux-firmware
+mkinitcpio
+mkinitcpio-archiso
+amd-ucode
+intel-ucode
+bash-completion
+less
+nano
+vim
+man-db
+# Installer dependencies
+arch-install-scripts
+btrfs-progs
+cryptsetup
+dosfstools
+e2fsprogs
+efibootmgr
+kbd
+tpm2-tss
+tpm2-tools
+util-linux
+pciutils
+usbutils
+# Networking
+iproute2
+iputils
+iwd
