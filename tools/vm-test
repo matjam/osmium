@@ -113,15 +113,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# start_swtpm [dir]: TPM state and socket live in dir (default $vm).
+# tpm_sock dir: swtpm's control socket for the TPM state in dir. A unix
+# socket path is limited to 107 bytes, which a deep checkout's work/
+# exceeds, so it lives in the runtime directory under a hash of dir.
+tpm_sock() {
+    printf '%s/osmium-swtpm-%s.sock' "${XDG_RUNTIME_DIR:-/tmp}" "$(printf %s "$1" | md5sum | cut -c1-12)"
+}
+
+# start_swtpm [dir]: TPM state lives in dir (default $vm).
 start_swtpm() {
-    local d="${1:-$vm}"
-    rm -f "$d/swtpm.sock"
+    local d="${1:-$vm}" sock
+    sock="$(tpm_sock "$d")"
+    rm -f "$sock"
     swtpm socket --tpm2 --tpmstate dir="$d/tpm" \
-        --ctrl type=unixio,path="$d/swtpm.sock" --terminate \
+        --ctrl type=unixio,path="$sock" --terminate \
         --log file="$d/swtpm.log" &
     pids+=($!)
-    for _ in $(seq 300); do [[ -S $d/swtpm.sock ]] && return; sleep 0.1; done
+    for _ in $(seq 300); do [[ -S $sock ]] && return; sleep 0.1; done
     die "swtpm did not start"
 }
 
@@ -147,7 +155,7 @@ qemu_base() {
     )
     (( ${#gfx[@]} )) || args+=(-display none)
     if (( tpm )); then
-        args+=(-chardev socket,id=chrtpm,path="$d/swtpm.sock"
+        args+=(-chardev socket,id=chrtpm,path="$(tpm_sock "$d")"
                -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
     fi
     printf '%s\n' "${args[@]}"
@@ -342,12 +350,14 @@ tamper() {
     start_swtpm "$d"
     mapfile -t tbase < <(qemu_base "$d")
     log "Phase 4: tampered $file must not boot (cap ${tamper_timeout}s)"
+    local qmp="${XDG_RUNTIME_DIR:-/tmp}/osmium-qmp-$(printf %s "$d" | md5sum | cut -c1-12).sock"
+    rm -f "$qmp"
     timeout "$tamper_timeout" qemu-system-x86_64 "${tbase[@]}" \
-        -qmp unix:"$d/qmp.sock",server=on,wait=off -serial file:"$d/serial.log" &
+        -qmp unix:"$qmp",server=on,wait=off -serial file:"$d/serial.log" &
     local qemu_pid=$!
     pids+=($qemu_pid)
     sleep $(( tamper_timeout - 15 ))
-    python3 -I - "$d/qmp.sock" "$d/screen.ppm" <<'PY' || true
+    python3 -I - "$qmp" "$d/screen.ppm" <<'PY' || true
 import json, socket, sys
 s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
