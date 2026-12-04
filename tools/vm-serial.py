@@ -96,8 +96,11 @@ class Serial:
         tag = f"OSM{int(time.monotonic() * 1000) % 100000}"
         self.line(f"{cmd}; echo {tag}-RC=$?")
         _, m = self.expect([rf"(?s)\n(.*?){tag}-RC=(\d+)"], timeout)
-        return int(m.group(2)), m.group(1)
+        # With echo off the shell prompt is the start of the output.
+        return int(m.group(2)), PROMPT.sub("", m.group(1), count=1)
 
+
+PROMPT = re.compile(r"^\[[^\]\n]*\][$#] ")
 
 # Prompts that would mean the user has to type something at boot.
 BOOT_PROMPTS = [
@@ -246,7 +249,7 @@ def check_repo(s, sudo, key_fpr):
     rc, out = s.run("LANG=C pacman -Qi osmium-base osmium-boot osmium-keyring | grep -E '^(Name|Validated By)'")
     print(out.strip())
     ok &= check("every Osmium package was validated by its signature",
-                rc == 0 and out.count("Validated By    : Signature") == 3, out)
+                rc == 0 and len(re.findall(r"^Validated By\s*:.*\bSignature\b", out, re.M)) == 3, out)
     rc, out = s.run("pacman -Qqo /usr/lib/systemd/homed.conf.d/osmium.conf /usr/lib/systemd/zram-generator.conf "
                     "/etc/sudoers.d/10-osmium-wheel /usr/lib/systemd/system-preset/80-osmium.preset 2>&1")
     ok &= check("Osmium's shared configuration belongs to osmium-base", out.split().count("osmium-base") == 4, out)
@@ -262,8 +265,7 @@ def check_crypttab(s, sudo):
     rc, out = sudo("cat /etc/crypttab; test -e /etc/crypttab.initramfs && echo LEGACY")
     ok &= check("root unlock is in /etc/crypttab with x-initrd.attach, no crypttab.initramfs",
                 re.search(r"^root\s+UUID=\S+\s+none\s+\S*x-initrd\.attach", out, re.M) is not None and "LEGACY" not in out, out)
-    rc, out = sudo("lsinitcpio -x /boot/initramfs-linux.img etc/crypttab -o /dev/stdout 2>/dev/null || "
-                   "(cd /tmp && rm -rf ic && mkdir ic && cd ic && lsinitcpio -x /boot/initramfs-linux.img && cat etc/crypttab)")
+    rc, out = sudo("sh -c 'd=$(mktemp -d) && cd $d && lsinitcpio -x /boot/initramfs-linux.img && cat etc/crypttab; cd /; rm -rf $d'")
     ok &= check("the initramfs carries the root crypttab line", re.search(r"^root\s+UUID=", out, re.M) is not None, out)
     return ok
 
