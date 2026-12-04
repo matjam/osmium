@@ -225,7 +225,9 @@ hashed into limine.conf like the main entry's, so Secure Boot holds.
 A snapshot is read-only, so its entry boots with
 `systemd.volatile=overlay`: the initramfs (with osmium-boot's
 `osmium-snapshot` mkinitcpio hook) lays a tmpfs over the snapshot, the
-system boots normally, and changes are lost at shutdown. Making a
+system boots normally, and changes are lost at shutdown. The entry also
+masks `systemd-remount-fs.service`, which would try to remount the
+overlay root with the fstab's btrfs options. Making a
 snapshot the permanent root is not automated yet. To boot one from a
 running system:
 `systemctl reboot --boot-loader-entry=...` or `bootctl set-oneshot`.
