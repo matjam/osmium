@@ -139,9 +139,14 @@ def check_boot_chain(s, sudo):
     ok &= check("both Limine copies are signed",
                 re.search(r"✓ /boot/EFI/limine/BOOTX64.EFI is signed", out) is not None
                 and re.search(r"✓ /boot/EFI/BOOT/BOOTX64.EFI is signed", out) is not None, out)
-    rc, out = s.run("readlink /etc/initcpio/post/sbctl; systemctl is-enabled osmium-boot-update.path")
-    ok &= check("sbctl's kernel-signing post hook is masked, limine.conf watched",
-                "/dev/null" in out and "enabled" in out, out)
+    rc, out = s.run("systemctl is-enabled osmium-boot-update.path")
+    ok &= check("limine.conf is watched (osmium-boot-update.path enabled by preset)", "enabled" in out, out)
+    rc, out = s.run("pacman -Qqo /usr/bin/osmium-boot /usr/lib/initcpio/post/zz-osmium-boot "
+                    "/usr/share/libalpm/hooks/zzz-osmium-boot.hook /usr/lib/systemd/system/osmium-tpm-reseal.service")
+    ok &= check("the boot chain's files belong to the osmium-boot package",
+                rc == 0 and out.split().count("osmium-boot") == 4, out)
+    rc, out = s.run("ls /usr/local/bin /etc/initcpio/post /etc/pacman.d/hooks 2>/dev/null | grep -c osmium")
+    ok &= check("nothing of Osmium's left in /usr/local or loose in /etc", out.strip().endswith("0"), out)
     return ok
 
 
@@ -199,9 +204,128 @@ def check_snapper(s, sudo, first_boot):
                     re.search(r"\bpre\b", out) is not None and re.search(r"\bpost\b", out) is not None, out)
     rc, out = sudo("btrfs subvolume show /.snapshots")
     ok &= check("/.snapshots is the @snapshots subvolume", rc == 0 and re.search(r"Name:\s*@snapshots", out) is not None, out)
-    rc, out = s.run("cat /etc/pacman.d/mirrorlist")
+    rc, out = s.run("cat /etc/pacman.d/osmium-arch-mirrorlist")
     servers = re.findall(r"^Server = (\S+)", out, re.M)
-    ok &= check("installed mirrorlist has several mirrors", len(servers) >= 4, out)
+    ok &= check("installed Arch mirror list has several mirrors", len(servers) >= 4, out)
+    rc, out = sudo("cat /boot/limine.conf")
+    entries = re.findall(r"^//(\d+)  ", out, re.M)
+    print("snapshot entries:", entries)
+    ok &= check("Limine has a Snapshots menu with an entry for 'Fresh install'",
+                "\n/Snapshots\n" in out and re.search(r"^//\d+  .*Fresh install$", out, re.M) is not None, out)
+    if not first_boot:
+        ok &= check("snapshot entries for the kernel update's pre and post snapshots",
+                    re.search(r"^//\d+  .*  pre  ", out, re.M) is not None
+                    and re.search(r"^//\d+  .*  post  ", out, re.M) is not None, out)
+    return ok
+
+
+def check_repo(s, sudo, key_fpr):
+    """The installed system uses the Osmium repository, signed and
+    verified, and the configuration came from packages."""
+    ok = True
+    rc, out = s.run("grep -v '^#' /etc/pacman.conf | grep -E '^\\[|Include|SigLevel'")
+    print(out.strip())
+    repos = re.findall(r"^\[(\w+)\]", out, re.M)
+    ok &= check("pacman.conf lists [osmium] before [core]",
+                "osmium" in repos and "core" in repos and repos.index("osmium") < repos.index("core"), out)
+    ok &= check("signature checking is not weakened", "TrustAll" not in out and "Never" not in out, out)
+    rc, out = s.run("cat /etc/pacman.d/osmium-mirrorlist")
+    ok &= check("[osmium] is served from the local copy", "Server = file:///var/lib/osmium/repo" in out, out)
+    rc, out = sudo(f"pacman-key --list-keys {key_fpr}")
+    print(out.strip())
+    ok &= check("pacman's keyring has the Osmium packaging key", rc == 0 and key_fpr in out.replace(" ", ""), out)
+    rc, out = sudo(f"pacman-key --list-sigs {key_fpr}")
+    ok &= check("the Osmium key is locally signed (trusted)", rc == 0 and "Pacman Keyring Master Key" in out, out)
+    rc, out = sudo("pacman -Syu --noconfirm 2>&1", timeout=900)
+    print(out[-2000:])
+    ok &= check("pacman -Syu works", rc == 0, out[-2000:])
+    rc, out = s.run("pacman -Sl osmium")
+    print(out.strip())
+    ok &= check("pacman -Sl osmium lists the installed Osmium packages",
+                all(re.search(rf"^osmium {p} \S+ \[installed\]", out, re.M) for p in ("osmium-base", "osmium-boot", "osmium-keyring")), out)
+    rc, out = s.run("LANG=C pacman -Qi osmium-base osmium-boot osmium-keyring | grep -E '^(Name|Validated By)'")
+    print(out.strip())
+    ok &= check("every Osmium package was validated by its signature",
+                rc == 0 and out.count("Validated By    : Signature") == 3, out)
+    rc, out = s.run("pacman -Qqo /usr/lib/systemd/homed.conf.d/osmium.conf /usr/lib/systemd/zram-generator.conf "
+                    "/etc/sudoers.d/10-osmium-wheel /usr/lib/systemd/system-preset/80-osmium.preset 2>&1")
+    ok &= check("Osmium's shared configuration belongs to osmium-base", out.split().count("osmium-base") == 4, out)
+    rc, out = s.run("systemctl is-enabled systemd-networkd.service systemd-resolved.service NetworkManager.service snapper-cleanup.timer; "
+                    "systemctl --user is-enabled osmium-migrate.service")
+    ok &= check("presets: NetworkManager and Osmium's units on, networkd and resolved off",
+                out.split() == ["disabled", "disabled", "enabled", "enabled", "enabled"], out)
+    return ok
+
+
+def check_crypttab(s, sudo):
+    ok = True
+    rc, out = sudo("cat /etc/crypttab; test -e /etc/crypttab.initramfs && echo LEGACY")
+    ok &= check("root unlock is in /etc/crypttab with x-initrd.attach, no crypttab.initramfs",
+                re.search(r"^root\s+UUID=\S+\s+none\s+\S*x-initrd\.attach", out, re.M) is not None and "LEGACY" not in out, out)
+    rc, out = sudo("lsinitcpio -x /boot/initramfs-linux.img etc/crypttab -o /dev/stdout 2>/dev/null || "
+                   "(cd /tmp && rm -rf ic && mkdir ic && cd ic && lsinitcpio -x /boot/initramfs-linux.img && cat etc/crypttab)")
+    ok &= check("the initramfs carries the root crypttab line", re.search(r"^root\s+UUID=", out, re.M) is not None, out)
+    return ok
+
+
+def check_migrations(s, sudo):
+    ok = True
+    rc, out = sudo("cat /var/lib/osmium/migrations/system; test -s /etc/osmium/boot.conf && echo CONF")
+    ok &= check("system migration 0001 ran (pacman hook) and made /etc/osmium/boot.conf",
+                "0001-etc-osmium" in out and "CONF" in out, out)
+    for _ in range(30):
+        rc, out = s.run("systemctl --user show -P ActiveState osmium-migrate.service")
+        if out.strip() in ("active", "failed"):
+            break
+        time.sleep(2)
+    rc, out = s.run("systemctl --user show -P ActiveState,Result osmium-migrate.service; "
+                    "cat ~/.local/state/osmium/migrations; test -s ~/.config/osmium/README && echo README")
+    ok &= check("user migration 0001 ran at login and is recorded in the home",
+                "0001-config-dir" in out and "README" in out and "success" in out, out)
+    return ok
+
+
+def prepare_snapshot_boot(s, sudo, record):
+    """Leave a marker on / that no snapshot has, then ask Limine (through
+    the Boot Loader Interface's one-shot entry) to boot the newest
+    snapshot entry next time. Writes the snapshot number to record."""
+    ok = True
+    rc, conf = sudo("cat /boot/limine.conf")
+    titles = re.findall(r"^//((\d+)  .*)$", conf, re.M)
+    ok &= check("snapshot entries to boot", len(titles) > 0, conf)
+    if not titles:
+        return ok
+    title, num = titles[0]
+    rc, out = sudo("touch /etc/osmium-after-snapshot && sync")
+    ok &= check("marker written to / after the snapshot", rc == 0, out)
+    # Limine names entries by path; take its own spelling if it exports
+    # the list (LoaderEntries).
+    rc, out = s.run("bootctl list --json=short --no-pager 2>/dev/null | head -c 20000")
+    entry_id = "Snapshots/" + title
+    m = re.search(r'"id":"([^"]*' + re.escape(title) + r')"', out)
+    if m:
+        entry_id = m.group(1)
+    print("one-shot entry:", entry_id)
+    rc, out = sudo(f"bootctl set-oneshot '{entry_id}'")
+    ok &= check("one-shot boot entry set for the snapshot", rc == 0, out)
+    with open(record, "w") as f:
+        f.write(f"{num}\n")
+    return ok
+
+
+def check_snapshot_boot(s, sudo, num):
+    ok = True
+    rc, out = s.run("cat /proc/cmdline")
+    print(out.strip())
+    ok &= check(f"booted snapshot {num} (rootflags subvol=/@snapshots/{num}/snapshot, volatile overlay)",
+                f"subvol=/@snapshots/{num}/snapshot" in out and "systemd.volatile=overlay" in out, out)
+    rc, out = s.run("findmnt -no FSTYPE /; test -e /etc/osmium-after-snapshot && echo MARKER")
+    ok &= check("/ is an overlay over the snapshot", out.split()[0] == "overlay" if out.split() else False, out)
+    ok &= check("/ is the snapshot's content (the later marker is absent)", "MARKER" not in out, out)
+    rc, out = sudo("touch /etc/osmium-snapshot-write && echo WROTE")
+    ok &= check("the snapshot boot is writable (changes go to tmpfs)", "WROTE" in out, out)
+    rc, out = s.run("systemctl --failed --no-legend --plain")
+    print("failed units:", out.strip() or "none")
     return ok
 
 
@@ -213,9 +337,12 @@ def check_kernel_update(s, sudo):
     rc, out = sudo("pacman -S --noconfirm linux 2>&1", timeout=600)
     print(out[-3000:])
     ok &= check("pacman reinstalls the kernel", rc == 0, out[-2000:])
-    ok &= check("mkinitcpio ran the osmium-boot post hook", "Running post hook: [osmium-boot]" in out, out[-2000:])
-    ok &= check("sbctl's post hook did not sign the kernel", "Running post hook: [sbctl]" not in out, out[-2000:])
-    ok &= check("pacman ran the osmium-boot hook", "Updating Limine hashes" in out, out[-2000:])
+    ok &= check("mkinitcpio ran the osmium-boot post hook", "Running post hook: [zz-osmium-boot]" in out, out[-2000:])
+    ok &= check("osmium-boot's post hook ran after sbctl's (it hashes the final kernel)",
+                "Running post hook: [sbctl]" not in out
+                or out.index("Running post hook: [sbctl]") < out.index("Running post hook: [zz-osmium-boot]"), out[-2000:])
+    ok &= check("mkinitcpio does not warn about crypttab.initramfs", "crypttab.initramfs is deprecated" not in out, out[-2000:])
+    ok &= check("pacman ran the osmium-boot hook", "Updating Limine snapshot entries" in out, out[-2000:])
     rc, after = sudo("snapper --no-headers -c root list --columns number")
     ok &= check("snap-pac took pre and post snapshots",
                 len(after.split()) >= len(before.split()) + 2, before + " -> " + after)
@@ -240,6 +367,11 @@ def main():
                     help="finish by running osmium-secureboot-enroll (firmware in Setup Mode)")
     ap.add_argument("--secureboot", action="store_true",
                     help="expect Secure Boot on with our keys, and the TPM2 slot resealed to PCR 7")
+    ap.add_argument("--key", required=True, help="fingerprint of the Osmium packaging key")
+    ap.add_argument("--prepare-snapshot-boot", metavar="FILE",
+                    help="finish by setting Limine's one-shot entry to the newest snapshot; write its number to FILE")
+    ap.add_argument("--snapshot-boot", type=int, metavar="N",
+                    help="this boot is snapshot N: check that instead of the full set")
     args = ap.parse_args()
 
     s = Serial(args.socket, args.log)
@@ -319,6 +451,18 @@ def main():
     def sudo(cmd, timeout=120):
         return s.run(f"echo '{args.password}' | sudo -S -p '' {cmd}", timeout)
 
+    if args.snapshot_boot is not None:
+        ok &= check_snapshot_boot(s, sudo, args.snapshot_boot)
+        if args.secureboot:
+            rc, out = s.run("bootctl status --no-pager 2>/dev/null | grep -i 'secure boot'")
+            ok &= check("the snapshot booted with Secure Boot on", re.search(r"Secure Boot: enabled \(user\)", out) is not None, out)
+        s.line(f"echo '{args.password}' | sudo -S -p '' systemctl poweroff")
+        try:
+            s.expect([r"reboot: Power down"], 120)
+        except (TimeoutError, EOFError):
+            pass
+        return 0 if ok else 1
+
     if args.secureboot:
         ok &= check_secureboot(s, sudo)
     else:
@@ -352,9 +496,13 @@ def main():
     for sv in ["@home", "@var_log", "@pkg", "@snapshots"]:
         ok &= check(f"subvolume {sv} exists", re.search(rf"path {re.escape(sv)}\s*$", out, re.M) is not None, out)
 
+    if args.encrypted:
+        ok &= check_crypttab(s, sudo)
     ok &= check_boot_chain(s, sudo)
     ok &= check_snapper(s, sudo, args.first_boot)
+    ok &= check_migrations(s, sudo)
     if args.first_boot:
+        ok &= check_repo(s, sudo, args.key)
         ok &= check_kernel_update(s, sudo)
 
     rc, out = s.run("systemctl is-enabled systemd-homed.service systemd-homed-firstboot.service NetworkManager.service")
@@ -365,6 +513,8 @@ def main():
 
     if args.enroll_secureboot:
         ok &= enroll_secureboot(s, sudo)
+    if args.prepare_snapshot_boot:
+        ok &= prepare_snapshot_boot(s, sudo, args.prepare_snapshot_boot)
 
     s.line(f"echo '{args.password}' | sudo -S -p '' systemctl poweroff")
     try:

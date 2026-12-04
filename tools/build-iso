@@ -3,34 +3,59 @@
 #
 #   tools/build-iso
 #
-# Compiles the installer, assembles the archiso profile from iso/ into
-# work/profile, and runs mkarchiso (needs root, via sudo). Packages are
-# cached in work/pkgcache so rebuilds don't re-download and the host's
-# pacman cache is left alone.
+# Builds Osmium's packages into out/repo (tools/build-packages; set
+# OSMIUM_SKIP_PACKAGES=1 to use the repository as it is), compiles the
+# installer, assembles the archiso profile from iso/ into work/profile,
+# and runs mkarchiso (needs root, via sudo). The ISO carries the
+# repository at /var/lib/osmium/repo; the installer installs from it.
+# Packages are cached in work/pkgcache so rebuilds don't re-download and
+# the host's pacman cache is left alone.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$repo/work"
 out="$repo/out"
 build_timeout="${OSMIUM_ISO_TIMEOUT:-3600}"
+pkg_repo="$out/repo"
+mirrors="$repo/packages/osmium-base/root/etc/pacman.d/osmium-arch-mirrorlist"
 
 mkdir -p "$work" "$out" "$work/pkgcache"
 
-echo "==> Building osmium-install and osmium-boot"
+if [[ ${OSMIUM_SKIP_PACKAGES:-0} != 1 ]]; then
+    "$repo/tools/build-packages"
+fi
+[[ -f $pkg_repo/osmium.db.tar.gz ]] || { echo "build-iso: no repository in $pkg_repo (run tools/build-packages)" >&2; exit 1; }
+
+echo "==> Building osmium-install"
 (cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$work/osmium-install" ./cmd/osmium-install)
-(cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$work/osmium-boot" ./cmd/osmium-boot)
+
+# A keyring for the build only: Arch's keys from the host's
+# archlinux-keyring, plus the Osmium packaging key, so the Osmium packages
+# installed into the ISO are verified without touching the host's keyring.
+echo "==> Preparing the build keyring"
+keyring="$work/iso-keyring"
+sudo rm -rf "$keyring"
+sudo pacman-key --gpgdir "$keyring" --init >/dev/null
+sudo pacman-key --gpgdir "$keyring" --populate archlinux >/dev/null
+sudo pacman-key --gpgdir "$keyring" --populate-from "$repo/packages/osmium-keyring" --populate osmium >/dev/null
+sudo gpgconf --homedir "$keyring" --kill all || true
 
 echo "==> Assembling profile"
 rm -rf "$work/profile"
 cp -a "$repo/iso" "$work/profile"
-install -Dm755 "$work/osmium-install" "$work/profile/airootfs/usr/local/bin/osmium-install"
-install -Dm755 "$work/osmium-boot" "$work/profile/airootfs/usr/local/bin/osmium-boot"
-# One mirror list (from the installer) for the ISO build, the live system
-# and, through the installer, the installed system.
-mkdir -p "$work/profile/airootfs/etc/pacman.d"
-"$work/osmium-install" --print-mirrorlist > "$work/profile/airootfs/etc/pacman.d/mirrorlist"
+air="$work/profile/airootfs"
+install -Dm755 "$work/osmium-install" "$air/usr/local/bin/osmium-install"
+# The live system uses Osmium's mirror lists, the same files osmium-base
+# installs (the ISO's own build uses the Arch list too).
+install -Dm644 "$mirrors" "$air/etc/pacman.d/osmium-arch-mirrorlist"
+install -Dm644 "$mirrors" "$air/etc/pacman.d/mirrorlist"
+install -Dm644 "$repo/packages/osmium-base/root/etc/pacman.d/osmium-mirrorlist" "$air/etc/pacman.d/osmium-mirrorlist"
+mkdir -p "$air/var/lib/osmium/repo"
+cp -a "$pkg_repo/." "$air/var/lib/osmium/repo/"
 sed -i -e "s|@PKGCACHE@|$work/pkgcache/|" \
-    -e "s|@MIRRORLIST@|$work/profile/airootfs/etc/pacman.d/mirrorlist|" "$work/profile/pacman.conf"
+    -e "s|@MIRRORLIST@|$mirrors|" \
+    -e "s|@GPGDIR@|$keyring/|" \
+    -e "s|@REPO@|$pkg_repo|" "$work/profile/pacman.conf"
 
 echo "==> Running mkarchiso"
 sudo rm -rf "$work/archiso"

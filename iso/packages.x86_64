@@ -29,3 +29,5 @@ usbutils
 iproute2
 iputils
 iwd
+# Osmium
+osmium-keyring
