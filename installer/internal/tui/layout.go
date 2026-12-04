@@ -195,7 +195,11 @@ func (m model) footer() string {
 		parts = append(parts, t.Key.Render(h.key)+" "+t.KeyHint.Render(h.desc))
 	}
 	left := " " + strings.Join(parts, t.Faint.Render("  "+t.G.Bullet+"  "))
-	right := t.Key.Render("F2") + " " + t.KeyHint.Render("palette ") +
+	key := "F2"
+	if m.vt {
+		key = "ctrl+t"
+	}
+	right := t.Key.Render(key) + " " + t.KeyHint.Render("palette ") +
 		t.Accent.Render(strings.ToUpper(t.Palette.Name)) + " "
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {

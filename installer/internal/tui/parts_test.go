@@ -67,11 +67,11 @@ func TestThemeVariants(t *testing.T) {
 			t.Errorf("%s truecolor theme wrong", p.Name)
 		}
 		vt := NewTheme(i, colorprofile.TrueColor, true)
-		if !vt.ANSI || vt.C != p.ANSI || vt.G.Ellipsis != basicGlyphs.Ellipsis {
+		if !vt.ANSI || vt.C != vtColors || vt.G.Ellipsis != basicGlyphs.Ellipsis {
 			t.Errorf("%s console theme wrong", p.Name)
 		}
 		seq := vt.VTPaletteSeq()
-		if strings.Count(seq, "\x1b]P") != 16 || !strings.Contains(seq, "\x1b]PF"+p.VTRGB[15]) {
+		if strings.Count(seq, "\x1b]P") != 16 || !strings.Contains(seq, "\x1b]PF"+p.VTRGB[7]) {
 			t.Errorf("%s console palette sequence %q", p.Name, seq)
 		}
 	}

@@ -347,7 +347,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.enterStage(m.stage)
 			return m, m.kick()
 		}
-		if msg.String() == "f2" {
+		// F2, or Ctrl+T where F2 does not arrive (the Linux console
+		// sends F2 in a form the input reader does not know).
+		if k := msg.String(); k == "f2" || k == "ctrl+t" {
 			return m.switchPalette()
 		}
 	case progressMsg:
