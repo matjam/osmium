@@ -37,6 +37,7 @@ func (m model) viewDone(w, h int) string {
 		acct = t.Warn
 	}
 	para(acct, strings.ReplaceAll(install.AccountSummary(m.result.Account), "\n", " "))
+	b.WriteString("\n")
 	para(t.Text, "Remove the installation media.")
 	b.WriteString("\n")
 	b.WriteString(t.Key.Render("Enter") + t.KeyHint.Render(" to reboot, ") + t.Key.Render("q") + t.KeyHint.Render(" to exit to a shell"))
