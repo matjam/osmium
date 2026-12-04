@@ -61,6 +61,10 @@ func Candidates(ctx context.Context, r OutputRunner, env Environment) ([]Candida
 	}
 	var out []Candidate
 	for _, d := range disks {
+		// On the live ISO, loop devices are the live image itself.
+		if env.Live && d.Type == "loop" {
+			continue
+		}
 		c := Candidate{Disk: d, Problem: Authorize(env, d)}
 		if c.Problem == nil {
 			c.Problem = CheckErasable(d, usage)

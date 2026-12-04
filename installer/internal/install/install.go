@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/matjam/osmium/installer/internal/plan"
 )
@@ -139,7 +140,7 @@ func (in *Installer) makeFilesystems(ctx context.Context, p plan.Plan) error {
 	}
 
 	in.step(ctx, "Creating btrfs subvolumes")
-	if err := in.run.Run(ctx, "mount", p.RootDevice(), in.target); err != nil {
+	if err := in.run.Run(ctx, "mount", "-t", "btrfs", p.RootDevice(), in.target); err != nil {
 		return fmt.Errorf("mount root: %w", err)
 	}
 	for _, s := range plan.Subvolumes {
@@ -157,7 +158,7 @@ func (in *Installer) makeFilesystems(ctx context.Context, p plan.Plan) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
-		if err := in.run.Run(ctx, "mount", "-o", plan.SubvolOptions(s), p.RootDevice(), dir); err != nil {
+		if err := in.run.Run(ctx, "mount", "-t", "btrfs", "-o", plan.SubvolOptions(s), p.RootDevice(), dir); err != nil {
 			return fmt.Errorf("mount %s: %w", s.Name, err)
 		}
 	}
@@ -165,7 +166,7 @@ func (in *Installer) makeFilesystems(ctx context.Context, p plan.Plan) error {
 	if err := os.MkdirAll(boot, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", boot, err)
 	}
-	if err := in.run.Run(ctx, "mount", "-o", "umask=0077", p.ESP(), boot); err != nil {
+	if err := in.run.Run(ctx, "mount", "-t", "vfat", "-o", "umask=0077", p.ESP(), boot); err != nil {
 		return fmt.Errorf("mount ESP: %w", err)
 	}
 	return nil
@@ -214,8 +215,23 @@ func (in *Installer) unmount(ctx context.Context, p plan.Plan) error {
 	if err := in.run.Run(ctx, "sync"); err != nil {
 		return fmt.Errorf("sync: %w", err)
 	}
-	if err := in.run.Run(ctx, "umount", "--recursive", in.target); err != nil {
-		return fmt.Errorf("unmount %s: %w", in.target, err)
+	// pacstrap -K starts a gpg-agent for the new keyring, which keeps
+	// files under the target open.
+	_ = in.run.Run(ctx, "gpgconf", "--homedir", filepath.Join(in.target, "etc/pacman.d/gnupg"), "--kill", "all")
+	var err error
+	for attempt := range 10 {
+		if err = in.run.Run(ctx, "umount", "--recursive", in.target); err == nil {
+			break
+		}
+		in.log.WarnContext(ctx, "target busy, retrying unmount", "attempt", attempt+1, "users", usersOf(in.target))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("unmount %s (in use by %v): %w", in.target, usersOf(in.target), err)
 	}
 	if p.Encrypt {
 		if err := in.run.Run(ctx, "cryptsetup", "close", plan.MapperName); err != nil {
@@ -249,4 +265,32 @@ func writeTemp(dir, pattern, content string) (string, error) {
 		return "", fmt.Errorf("close %s: %w", f.Name(), err)
 	}
 	return f.Name(), nil
+}
+
+// usersOf lists processes whose root, working directory or an open file
+// is inside dir, as "pid:comm:path", to explain a busy unmount.
+func usersOf(dir string) []string {
+	var users []string
+	procs, _ := os.ReadDir("/proc")
+	for _, e := range procs {
+		pid := e.Name()
+		if pid[0] < '0' || pid[0] > '9' {
+			continue
+		}
+		links := []string{"root", "cwd"}
+		if fds, err := os.ReadDir(filepath.Join("/proc", pid, "fd")); err == nil {
+			for _, fd := range fds {
+				links = append(links, "fd/"+fd.Name())
+			}
+		}
+		for _, link := range links {
+			t, err := os.Readlink(filepath.Join("/proc", pid, link))
+			if err == nil && (t == dir || strings.HasPrefix(t, dir+"/")) {
+				comm, _ := os.ReadFile(filepath.Join("/proc", pid, "comm"))
+				users = append(users, pid+":"+strings.TrimSpace(string(comm))+":"+t)
+				break
+			}
+		}
+	}
+	return users
 }

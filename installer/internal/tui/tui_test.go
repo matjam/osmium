@@ -78,7 +78,11 @@ func TestFlow(t *testing.T) {
 	}
 	var m tea.Model = newModel(context.Background(), testConfig(inst))
 
-	// The busy disk is first and refused.
+	// The first usable disk is preselected; the busy one above it is refused.
+	if i := m.(model).disks.Index(); i != 1 {
+		t.Fatalf("preselected disk %d, want 1", i)
+	}
+	m, _ = m.Update(key(tea.KeyUp))
 	m, _ = m.Update(key(tea.KeyEnter))
 	if mm := m.(model); mm.stage != stageDisk || !strings.Contains(mm.problem, "cannot be used") {
 		t.Fatalf("busy disk accepted: stage %v, problem %q", mm.stage, mm.problem)
@@ -171,6 +175,15 @@ func TestInstallFailureShown(t *testing.T) {
 	}
 	if !strings.Contains(got.render(), "pacstrap: exit status 1") {
 		t.Error("failure not shown")
+	}
+}
+
+func TestQDoesNotQuit(t *testing.T) {
+	var m tea.Model = newModel(context.Background(), testConfig(nil))
+	if _, cmd := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"}); cmd != nil {
+		if _, quit := cmd().(tea.QuitMsg); quit {
+			t.Error("q quits the disk list")
+		}
 	}
 }
 

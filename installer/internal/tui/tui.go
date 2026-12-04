@@ -109,6 +109,8 @@ func newList(title string, items []list.Item, showDesc bool) list.Model {
 	l := list.New(items, d, 80, 20)
 	l.Title = title
 	l.SetShowHelp(true)
+	// Ctrl+C is the one way out; q is too easy to hit by accident.
+	l.DisableQuitKeybindings()
 	return l
 }
 
@@ -121,8 +123,11 @@ func newModel(ctx context.Context, cfg Config) model {
 		}
 		diskItems = append(diskItems, item{title: c.Disk.Describe(), desc: desc, value: c.Disk.Path})
 	}
-	disks := newList("Install Osmium on which disk?", diskItems, true)
+	disks := newList("Install Osmium on which disk? (Ctrl+C quits)", diskItems, true)
 	disks.SetFilteringEnabled(false)
+	if i := slices.IndexFunc(cfg.Candidates, func(c disk.Candidate) bool { return c.Problem == nil }); i >= 0 {
+		disks.Select(i)
+	}
 
 	toItems := func(vals []string) []list.Item {
 		out := make([]list.Item, len(vals))
