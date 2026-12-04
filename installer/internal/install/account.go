@@ -114,15 +114,18 @@ func (in *Installer) makeHome(ctx context.Context, a plan.Account) (err error) {
 			_ = in.run.Run(ctx, "homectl", "remove", user)
 		}
 	})
-	// homectl create leaves the home inactive; make sure of it.
-	if derr := in.run.Run(ctx, "homectl", "deactivate", user); derr != nil {
-		in.log.InfoContext(ctx, "home not active after creation", "user", user)
+	// homectl create leaves the home inactive; make sure of it before
+	// its record is copied. Only this home can be active on the live
+	// system (its /home was empty), and deactivate-all does not fail
+	// when nothing is active.
+	if err := in.run.Run(ctx, "homectl", "deactivate-all"); err != nil {
+		return fmt.Errorf("deactivate the new home: %w", err)
 	}
 	if err := in.copyHomedFiles(user); err != nil {
 		return err
 	}
 	// On success the live system forgets the user once /home is the
-	// live one again (appended last, so it runs after the unmounts).
+	// live one again (first in the list, so it runs after the unmounts).
 	undo = append([]func(){func() {
 		if err == nil {
 			if uerr := in.run.Run(ctx, "homectl", "unregister", user); uerr != nil {

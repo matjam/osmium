@@ -285,7 +285,7 @@ func (in *Installer) Install(ctx context.Context, a answers.Answers, progress fu
 			return res, err
 		}
 		for _, c := range [][]string{
-			{"homectl", "deactivate", a.UserName},
+			{"homectl", "deactivate-all"},
 			{"umount", "/etc/skel"},
 			{"umount", "/home"},
 			{"homectl", "unregister", a.UserName},

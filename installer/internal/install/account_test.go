@@ -145,7 +145,7 @@ func TestInstallCreatesAccount(t *testing.T) {
 		"mount --bind " + filepath.Join(s.target, "etc/skel") + " " + liveSkel,
 		"homectl create alice --match=any --storage=luks --fs-type=btrfs --luks-discard=yes " +
 			"--image-path=/home/alice.home --member-of=wheel --real-name=Alice Example",
-		"homectl deactivate alice",
+		"homectl deactivate-all",
 		"umount " + liveSkel,
 		"umount " + liveHome,
 		"homectl unregister alice",
@@ -218,7 +218,7 @@ func TestAccountFailureFallsBackToFirstBoot(t *testing.T) {
 			name: "record missing after create",
 			setup: func(s *accountSetup) {
 				s.fr.fail = func(c string) error {
-					if strings.HasPrefix(c, "homectl deactivate") {
+					if strings.HasPrefix(c, "homectl deactivate-all") {
 						os.Remove(filepath.Join(s.homed.records, "local.public"))
 					}
 					return nil
