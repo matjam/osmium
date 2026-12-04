@@ -8,6 +8,11 @@
 # 16-colour palette instead. Booting with osmium.console=vt (the "basic
 # console" boot entry) goes straight to the Linux console.
 #
+# Why kmscon: it draws with DRM dumb buffers, so it needs no GPU driver
+# or Mesa and adds about 2 MB (plus the font). cage with foot would also
+# give truecolor, but wlroots pulls in Mesa and LLVM, hundreds of MB.
+# kmscon ignores the OSC 11 background colour, so the background is black.
+#
 #   osmium-console            start (from root's login on tty1)
 #   osmium-console --session  the session kmscon runs
 set -u
