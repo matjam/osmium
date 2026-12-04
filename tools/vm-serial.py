@@ -367,12 +367,12 @@ def busy(png):
 
 def shot(q, shots, name):
     path = f"{shots}/{name}.png"
-    q.cmd("screendump", filename=path, format="png")
+    q.screendump(path)
     print(f"screendump: {path}")
     return path
 
 
-def greeter_login(s, q, shots, user, password, timeout=300):
+def greeter_login(s, q, shots, user, password, remembered=False, timeout=300):
     """Wait for DMS's greeter to draw, then log in through it with the
     keyboard, as a person would."""
     from qmp import char_combo
@@ -393,10 +393,13 @@ def greeter_login(s, q, shots, user, password, timeout=300):
         for c in text:
             q.keys(char_combo(c))
             time.sleep(0.08)
-    typ(user)
-    q.keys("ret")
-    time.sleep(3)
-    shot(q, shots, "greeter-user")
+    # After a login the greeter remembers the user and asks for the
+    # password straight away.
+    if not remembered:
+        typ(user)
+        q.keys("ret")
+        time.sleep(3)
+        shot(q, shots, "greeter-user")
     typ(password)
     q.keys("ret")
     return True
@@ -459,11 +462,13 @@ def check_desktop(s, sudo, q, shots, user, password):
     ok &= check("fonts: monospace is JetBrains Mono Nerd Font, sans-serif Noto Sans",
                 "JetBrains" in lines[-2] and "Noto Sans" in lines[-1], out)
 
-    rc, out = s.run("systemctl is-active cups.socket avahi-daemon.service bluetooth.service power-profiles-daemon.service greetd.service; "
-                    "systemctl is-enabled cups-browsed.service; systemctl get-default")
+    # bluetooth.service only starts with an adapter (the VM has none), so
+    # it is checked for being enabled.
+    rc, out = s.run("systemctl is-active cups.socket avahi-daemon.service power-profiles-daemon.service greetd.service; "
+                    "systemctl is-enabled cups-browsed.service bluetooth.service; systemctl get-default")
     print(out.strip())
-    ok &= check("cups (socket), avahi, bluetooth, power-profiles-daemon and greetd are up; graphical.target is the default",
-                out.split()[:5] == ["active"] * 5 and "enabled" in out and "graphical.target" in out, out)
+    ok &= check("cups (socket), avahi, power-profiles-daemon and greetd are up, cups-browsed and bluetooth enabled; graphical.target is the default",
+                out.split()[:6] == ["active"] * 4 + ["enabled"] * 2 and "graphical.target" in out, out)
     rc, out = s.run("grep -E 'pam_gnome_keyring' /etc/pam.d/greetd /etc/pam.d/passwd; grep '^hosts:' /etc/nsswitch.conf")
     ok &= check("PAM and nsswitch migrations applied", out.count("pam_gnome_keyring") == 3 and "mdns_minimal" in out, out)
     rc, out = s.run("cat /var/lib/osmium/presets")
@@ -480,6 +485,9 @@ def check_desktop(s, sudo, q, shots, user, password):
     shot(q, shots, "desktop")
     press("meta_l-ret", "terminal")
     rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
+    if "com.mitchellh.ghostty" not in out:
+        # Say why: run it by hand in the session and show what it prints.
+        print(s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 15 ghostty 2>&1 | tail -n 30", 60)[1])
     ok &= check("Super+Return opens Ghostty", "com.mitchellh.ghostty" in out, out)
     press("meta_l-e", "nautilus", 15)
     rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
@@ -523,6 +531,8 @@ def main():
     ap.add_argument("--desktop", metavar="QMP_SOCKET",
                     help="log in through the graphical greeter (keys over QMP) and check the desktop")
     ap.add_argument("--shots", help="directory for the desktop screendumps")
+    ap.add_argument("--greeter-remembered", action="store_true",
+                    help="someone logged in through the greeter before: it asks only for the password")
     args = ap.parse_args()
 
     s = Serial(args.socket, args.log)
@@ -570,7 +580,7 @@ def main():
 
     if q:
         # The graphical login comes first, so it is what unlocks the home.
-        if not greeter_login(s, q, args.shots, args.user, args.password):
+        if not greeter_login(s, q, args.shots, args.user, args.password, args.greeter_remembered):
             return 1
         time.sleep(30)
         shot(q, args.shots, "after-login")
@@ -661,7 +671,8 @@ def main():
     if args.encrypted:
         ok &= check_crypttab(s, sudo)
     ok &= check_boot_chain(s, sudo)
-    ok &= check_snapper(s, sudo, args.first_boot)
+    # The desktop mode's only boot is the first one too.
+    ok &= check_snapper(s, sudo, args.first_boot or q is not None)
     ok &= check_migrations(s, sudo)
     if q:
         ok &= check_desktop(s, sudo, q, args.shots, args.user, args.password)

@@ -265,7 +265,7 @@ keyring in `work/iso-keyring`, never the host's. The ISO lands in
 
 ## Testing in a VM
 
-Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`:
+Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools` (and `python-pillow` for `--desktop`):
 
     tools/vm-test              # TPM2 path: encrypted root
     tools/vm-test --no-tpm     # no TPM: plain root
@@ -274,6 +274,7 @@ Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`
     tools/vm-test --prompt-user  # answer homed-firstboot's prompts on the console instead of a credential
     tools/vm-test --skip-build # reuse the newest ISO in out/
     OSMIUM_TEST_INSTALLER=1 tools/vm-test --skip-build  # run a fresh installer build, not the ISO's
+    tools/vm-test --desktop    # TPM2 path, then log in through the greeter and check the desktop
 
 The test is headless. It boots the ISO with the answers file passed as a
 systemd credential, installs unattended to a 24 GiB virtual disk, then boots
@@ -303,6 +304,20 @@ turn and checks Limine refuses each; a screenshot of each refusal is kept as
 `skip_secure_boot_enroll` set, runs `osmium-secureboot-enroll` on the first
 boot, and checks the second boot comes up with Secure Boot on and reseals
 the TPM2 slot, and a third boot unlocks with the resealed slot.
+
+`--desktop` installs the TPM2 path and boots it with a virtio GPU that the
+host's GPU renders (`-device virtio-vga-gl -display
+egl-headless,rendernode=/dev/dri/renderD128`; needs `qemu-ui-egl-headless`
+and a host render node, chosen with `OSMIUM_RENDER_NODE`). It logs in
+through the greeter by sending keys over QMP, checks the session on the
+serial console (Hyprland and DMS for the user, the homed home, the login
+keyring unlocked, portals, PipeWire, fonts, printing and other services, no
+failed units), opens a terminal, Nautilus, the launcher and the keybind
+cheat sheet through their keybindings and saves a screendump of each in
+`work/vm/desktop/shots/`. QEMU's `screendump` cannot read a GL scanout, so
+the frames come from QEMU's VNC server on a unix socket (`tools/qmp.py`).
+`OSMIUM_REUSE_INSTALL=1 tools/vm-test --desktop --skip-build` boots the
+disk the last desktop run installed again, for iterating on the session.
 
 Logs and the recovery key are in `work/vm/<mode>/`.
 

@@ -21,6 +21,16 @@ for d in .config/hypr .config/dms .config/ghostty .config/gtk-3.0 .config/gtk-4.
     cp -a --update=none "$skel/$d/." "$HOME/$d/"
 done
 
+# DMS greets an account it has seen before (one with a settings.json, as
+# seeded above) with its release notes. A new account has nothing to
+# compare with, so mark this release's notes as read; later releases
+# still show theirs.
+version="$(pacman -Q dux-shell 2>/dev/null | sed -nE 's/^[^ ]+ ([0-9]+\.[0-9]+).*/\1/p')"
+if [ -n "$version" ] && [ ! -e "$config/dms/.changelog-$version" ]; then
+    mkdir -p "$config/dms"
+    printf '%s\n' "$version" > "$config/dms/.changelog-$version"
+fi
+
 conf="$config/qt6ct/qt6ct.conf"
 if [ ! -e "$conf" ]; then
     mkdir -p "$config/qt6ct"
