@@ -150,6 +150,7 @@ func TestInstall(t *testing.T) {
 		{"no tpm plain", false, false},
 		{"tpm2 encrypted, firmware in setup mode", true, true},
 		{"no tpm plain, firmware in setup mode", false, true},
+		{"tpm2 encrypted, setup mode, enrolment skipped", true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -161,7 +162,10 @@ func TestInstall(t *testing.T) {
 			in.EFIVars = fakeEFIVars(t, false, tt.setupMode)
 			var steps []string
 			in.Progress = func(s string) { steps = append(steps, s) }
-			p := plan.Plan{Disk: "/dev/vda", Hostname: "box", Timezone: "Europe/London", Keymap: "us", Encrypt: tt.encrypt}
+			skip := strings.Contains(tt.name, "skipped")
+			p := plan.Plan{Disk: "/dev/vda", Hostname: "box", Timezone: "Europe/London", Keymap: "us", Encrypt: tt.encrypt,
+				SkipSecureBootEnroll: skip}
+			enrolled := tt.setupMode && !skip
 
 			res, err := in.Install(context.Background(), p)
 			if err != nil {
@@ -200,7 +204,7 @@ func TestInstall(t *testing.T) {
 				// marker, when Secure Boot keys were enrolled (PCR 7 at
 				// first boot differs from now).
 				wantSeal := "--tpm2-device=auto --tpm2-pcrs=7 /dev/vda2"
-				if tt.setupMode {
+				if enrolled {
 					wantSeal = "--tpm2-device=auto --tpm2-pcrs= /dev/vda2"
 				}
 				seal := slices.IndexFunc(fr.cmds, func(c string) bool { return strings.HasSuffix(c, wantSeal) })
@@ -210,17 +214,17 @@ func TestInstall(t *testing.T) {
 				if fr.index("cryptsetup luksRemoveKey") < seal {
 					t.Error("temporary key removed before TPM2 enrolment")
 				}
-				if tt.setupMode && seal < fr.index("arch-chroot "+target+" /usr/local/bin/osmium-boot enroll-keys") {
+				if enrolled && seal < fr.index("arch-chroot "+target+" /usr/local/bin/osmium-boot enroll-keys") {
 					t.Error("TPM2 sealed before the Secure Boot keys were enrolled")
 				}
 				marker, err := os.ReadFile(filepath.Join(target, "var/lib/osmium/tpm-reseal-pending"))
-				if tt.setupMode && (err != nil || strings.TrimSpace(string(marker)) != "/dev/disk/by-uuid/uuid-of-vda2") {
+				if enrolled && (err != nil || strings.TrimSpace(string(marker)) != "/dev/disk/by-uuid/uuid-of-vda2") {
 					t.Errorf("reseal marker = %q, %v", marker, err)
 				}
-				if !tt.setupMode && err == nil {
+				if !enrolled && err == nil {
 					t.Error("reseal marker written without Secure Boot enrolment")
 				}
-				if res.SecureBoot.Enrolled != tt.setupMode || !res.SecureBoot.Capable {
+				if res.SecureBoot.Enrolled != enrolled || !res.SecureBoot.Capable {
 					t.Errorf("secure boot result = %+v", res.SecureBoot)
 				}
 				ct, err := os.ReadFile(filepath.Join(target, "etc/crypttab.initramfs"))
@@ -260,8 +264,8 @@ func TestInstall(t *testing.T) {
 				t.Error("osmium-boot setup not run")
 			}
 			enroll := "arch-chroot " + target + " /usr/local/bin/osmium-boot enroll-keys --no-reseal"
-			if fr.has(enroll) != tt.setupMode {
-				t.Errorf("enroll-keys run = %v, want %v", fr.has(enroll), tt.setupMode)
+			if fr.has(enroll) != enrolled {
+				t.Errorf("enroll-keys run = %v, want %v", fr.has(enroll), enrolled)
 			}
 			if b, err := os.ReadFile(filepath.Join(target, "usr/local/bin/osmium-boot")); err != nil || string(b) != "ELF-osmium-boot" {
 				t.Errorf("osmium-boot not copied: %q, %v", b, err)

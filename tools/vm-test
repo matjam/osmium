@@ -2,7 +2,7 @@
 # End-to-end test of the Osmium installer in QEMU (UEFI via OVMF, TPM2 via
 # swtpm), entirely headless.
 #
-#   tools/vm-test [--no-tpm] [--prompt-user] [--skip-build]
+#   tools/vm-test [--no-tpm | --secureboot | --secureboot-later] [--prompt-user] [--skip-build]
 #
 # 1. Builds the ISO (unless --skip-build and one exists in out/).
 # 2. Boots it with the answers file passed as the system credential
@@ -12,13 +12,28 @@
 #    systemd-homed-firstboot creates the user, then tools/vm-serial.py logs
 #    in on the serial console and checks the result. With --prompt-user no
 #    credential is passed and the script answers homed-firstboot's
-#    interactive prompts on the console instead, as a person would.
+#    interactive prompts on the console instead, as a person would. That
+#    boot also reinstalls the kernel with pacman, checking that snap-pac
+#    takes snapshots and the hooks refresh Limine's hashes.
+# 4. Boots the disk a second time (after that update, and after the TPM
+#    reseal with --secureboot) and checks it still boots without a
+#    password.
+# 5. With --secureboot: firmware is OVMF with Secure Boot, starting in
+#    Setup Mode, so the installer enrols its keys. On throwaway copies of
+#    the disk, firmware variables and TPM state it then tampers with the
+#    initramfs, the kernel and limine.conf in turn and checks Limine
+#    refuses to boot each (a screenshot of each refusal is saved).
+# --secureboot-later: the same firmware, but the answers file tells the
+#    installer not to enrol keys. The first boot then runs
+#    osmium-secureboot-enroll; the second boot must come up with Secure
+#    Boot on and reseal the TPM2 slot, and a third boot must unlock with
+#    the resealed slot.
 #
 # OSMIUM_TEST_INSTALLER=1 runs a fresh build of the installer (shipped
 # through the 9p share) instead of the one on the ISO, to iterate on the
 # installer without rebuilding the ISO.
 #
-# Everything lives in work/vm/<tpm|notpm>/. Every QEMU run has a wall-clock
+# Everything lives in work/vm/<mode>/. Every QEMU run has a wall-clock
 # cap. Only the VM's own disk image is ever partitioned.
 set -euo pipefail
 
@@ -29,16 +44,25 @@ prompt=0
 for arg in "$@"; do
     case "$arg" in
         --no-tpm) mode=notpm ;;
+        --secureboot) mode=secureboot ;;
+        --secureboot-later) mode=secureboot-later ;;
         --prompt-user) prompt=1 ;;
         --skip-build) build=0 ;;
-        *) echo "usage: $0 [--no-tpm] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--no-tpm | --secureboot | --secureboot-later] [--prompt-user] [--skip-build]" >&2; exit 2 ;;
     esac
 done
 
 install_timeout="${OSMIUM_INSTALL_TIMEOUT:-2400}"
 boot_timeout="${OSMIUM_BOOT_TIMEOUT:-900}"
+tamper_timeout="${OSMIUM_TAMPER_TIMEOUT:-90}"
 ovmf_code=/usr/share/edk2/x64/OVMF_CODE.4m.fd
+# The blank variable store has no keys enrolled: Setup Mode.
 ovmf_vars=/usr/share/edk2/x64/OVMF_VARS.4m.fd
+secboot=0
+[[ $mode == secureboot* ]] && secboot=1
+(( secboot )) && ovmf_code=/usr/share/edk2/x64/OVMF_CODE.secboot.4m.fd
+tpm=0
+[[ $mode != notpm ]] && tpm=1
 user=osmtest
 
 log() { printf '==> %s\n' "$*"; }
@@ -64,27 +88,40 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# start_swtpm [dir]: TPM state and socket live in dir (default $vm).
 start_swtpm() {
-    rm -f "$vm/swtpm.sock"
-    swtpm socket --tpm2 --tpmstate dir="$vm/tpm" \
-        --ctrl type=unixio,path="$vm/swtpm.sock" --terminate \
-        --log file="$vm/swtpm.log" &
+    local d="${1:-$vm}"
+    rm -f "$d/swtpm.sock"
+    swtpm socket --tpm2 --tpmstate dir="$d/tpm" \
+        --ctrl type=unixio,path="$d/swtpm.sock" --terminate \
+        --log file="$d/swtpm.log" &
     pids+=($!)
-    for _ in $(seq 50); do [[ -S $vm/swtpm.sock ]] && return; sleep 0.1; done
+    for _ in $(seq 50); do [[ -S $d/swtpm.sock ]] && return; sleep 0.1; done
     die "swtpm did not start"
 }
 
+# qemu_base [dir]: disk, firmware variables and TPM come from dir
+# (default $vm).
 qemu_base() {
-    local args=(
-        -machine q35,accel=kvm -cpu host -smp 4 -m 4096
+    local d="${1:-$vm}"
+    local machine=q35,accel=kvm
+    local args=()
+    if (( secboot )); then
+        # The Secure Boot firmware keeps its variables in SMM.
+        machine+=",smm=on"
+        args+=(-global driver=cfi.pflash01,property=secure,value=on
+               -global ICH9-LPC.disable_s3=1)
+    fi
+    args+=(
+        -machine "$machine" -cpu host -smp 4 -m 4096
         -drive if=pflash,format=raw,readonly=on,file="$ovmf_code"
-        -drive if=pflash,format=raw,file="$vm/vars.fd"
-        -drive file="$vm/disk.raw",if=virtio,format=raw,discard=unmap
+        -drive if=pflash,format=raw,file="$d/vars.fd"
+        -drive file="$d/disk.raw",if=virtio,format=raw,discard=unmap
         -netdev user,id=net0 -device virtio-net-pci,netdev=net0
         -display none -monitor none -no-reboot
     )
-    if [[ $mode == tpm ]]; then
-        args+=(-chardev socket,id=chrtpm,path="$vm/swtpm.sock"
+    if (( tpm )); then
+        args+=(-chardev socket,id=chrtpm,path="$d/swtpm.sock"
                -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
     fi
     printf '%s\n' "${args[@]}"
@@ -94,6 +131,7 @@ qemu_base() {
 if [[ ${OSMIUM_TEST_INSTALLER:-0} == 1 ]]; then
     log "Using a fresh installer build instead of the ISO's (OSMIUM_TEST_INSTALLER=1)"
     (cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$vm/share/osmium-install" ./cmd/osmium-install)
+    (cd "$repo/installer" && CGO_ENABLED=0 go build -trimpath -o "$vm/share/osmium-boot" ./cmd/osmium-boot)
 fi
 cat > "$vm/share/answers.json" <<EOF
 {
@@ -103,11 +141,12 @@ cat > "$vm/share/answers.json" <<EOF
   "keymap": "us",
   "confirm_erase": "/dev/vda",
   "recovery_key_file": "/run/osmium-test/recovery-key",
-  "kernel_cmdline_extra": "console=tty0 console=ttyS0,115200"
+  "kernel_cmdline_extra": "console=tty0 console=ttyS0,115200",
+  "skip_secure_boot_enroll": $([[ $mode == secureboot-later ]] && echo true || echo false)
 }
 EOF
 
-[[ $mode == tpm ]] && start_swtpm
+(( tpm )) && start_swtpm
 log "Phase 1: installing (cap ${install_timeout}s, serial log $vm/install-serial.log)"
 mapfile -t base < <(qemu_base)
 set +e
@@ -124,7 +163,7 @@ set -e
 result="$(cat "$vm/share/result")"
 [[ $result == 0 ]] || die "installer failed (rc=$result); see $vm/share/install.log"
 log "Install finished"
-if [[ $mode == tpm ]]; then
+if (( tpm )); then
     [[ -s $vm/share/recovery-key ]] || die "no recovery key written"
     log "Recovery key: $(cat "$vm/share/recovery-key")"
 else
@@ -145,31 +184,123 @@ cat > "$vm/home.create.json" <<EOF
 }
 EOF
 
-[[ $mode == tpm ]] && start_swtpm
-log "Phase 2: first boot (cap ${boot_timeout}s, serial log $vm/boot-serial.log)"
+# boot_installed <phase> <log name> [vm-serial.py args...]: boot the
+# installed disk and drive its serial console. Returns vm-serial.py's
+# status.
+boot_installed() {
+    local phase="$1" name="$2"
+    shift 2
+    (( tpm )) && start_swtpm
+    log "$phase (cap ${boot_timeout}s, serial log $vm/$name.log)"
+    rm -f "$vm/serial.sock"
+    timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${cred[@]}" \
+        -serial unix:"$vm/serial.sock",server=on,wait=off &
+    local qemu_pid=$!
+    pids+=($qemu_pid)
+    local checks
+    set +e
+    timeout "$boot_timeout" python3 "$repo/tools/vm-serial.py" --socket "$vm/serial.sock" \
+        --log "$vm/$name.log" --user "$user" --password "$password" "${enc[@]}" "$@"
+    checks=$?
+    set -e
+    if (( checks != 0 )); then
+        kill "$qemu_pid" 2>/dev/null || true
+    fi
+    wait "$qemu_pid" 2>/dev/null || true
+    return "$checks"
+}
+
 cred=(-fw_cfg name=opt/io.systemd.credentials/home.create.$user,file="$vm/home.create.json")
 (( prompt )) && cred=()
-timeout "$boot_timeout" qemu-system-x86_64 "${base[@]}" "${cred[@]}" \
-    -serial unix:"$vm/serial.sock",server=on,wait=off &
-qemu_pid=$!
-pids+=($qemu_pid)
-
 enc=()
-[[ $mode == tpm ]] && enc=(--encrypted --recovery-key-file "$vm/share/recovery-key")
-(( prompt )) && enc+=(--prompt-user)
-set +e
-timeout "$boot_timeout" python3 "$repo/tools/vm-serial.py" --socket "$vm/serial.sock" \
-    --log "$vm/boot-serial.log" --user "$user" --password "$password" "${enc[@]}"
-checks=$?
-set -e
-if (( checks != 0 )); then
-    kill "$qemu_pid" 2>/dev/null || true
-fi
-wait "$qemu_pid" 2>/dev/null || true
+(( tpm )) && enc=(--encrypted --recovery-key-file "$vm/share/recovery-key")
+[[ $mode == secureboot ]] && enc+=(--secureboot)
 
-if (( checks == 0 )); then
-    log "vm-test ($mode): PASS"
-else
-    log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"
-    exit 1
+first=(--first-boot)
+(( prompt )) && first+=(--prompt-user)
+[[ $mode == secureboot-later ]] && first+=(--enroll-secureboot)
+boot_installed "Phase 2: first boot" boot-serial "${first[@]}" ||
+    { log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"; exit 1; }
+
+# The user exists now; the second boot needs no credential.
+cred=()
+[[ $mode == secureboot-later ]] && enc+=(--secureboot)
+boot_installed "Phase 3: second boot, after a kernel update" boot2-serial ||
+    { log "vm-test ($mode): FAIL (serial log: $vm/boot2-serial.log)"; exit 1; }
+if [[ $mode == secureboot-later ]]; then
+    boot_installed "Phase 3: third boot, with the TPM2 slot resealed under Secure Boot" boot3-serial ||
+        { log "vm-test ($mode): FAIL (serial log: $vm/boot3-serial.log)"; exit 1; }
 fi
+
+# ---- Phase 4: tampered boot files are refused (Secure Boot only) ----
+# esp_offset prints the byte offset of the ESP (GPT partition 1) in the
+# disk image, read from the GPT itself.
+esp_offset() {
+    python3 -I - "$1" <<'PY'
+import struct, sys
+with open(sys.argv[1], "rb") as f:
+    f.seek(512)
+    hdr = f.read(92)
+    assert hdr[:8] == b"EFI PART", "no GPT"
+    entries_lba = struct.unpack_from("<Q", hdr, 72)[0]
+    f.seek(entries_lba * 512)
+    entry = f.read(128)
+    print(struct.unpack_from("<Q", entry, 32)[0] * 512)
+PY
+}
+
+# tamper <name> <file on the ESP> <how>: boot a throwaway copy whose file
+# was changed; Limine must refuse it, so the kernel never starts.
+tamper() {
+    local name="$1" file="$2" how="$3"
+    local d="$vm/tamper-$name"
+    rm -rf "$d"
+    mkdir -p "$d"
+    cp --reflink=auto --sparse=always "$vm/disk.raw" "$d/disk.raw"
+    cp "$vm/vars.fd" "$d/vars.fd"
+    cp -a "$vm/tpm" "$d/tpm"
+    local img="$d/disk.raw@@$(esp_offset "$d/disk.raw")"
+    export MTOOLS_SKIP_CHECK=1
+    mcopy -n -i "$img" "::/$file" "$d/orig"
+    case "$how" in
+        append) { cat "$d/orig"; printf 'tampered'; } > "$d/new" ;;
+        cmdline) sed 's|cmdline: |cmdline: init=/bin/sh |' "$d/orig" > "$d/new" ;;
+    esac
+    cmp -s "$d/orig" "$d/new" && die "tamper $name: file unchanged"
+    mcopy -o -n -i "$img" "$d/new" "::/$file"
+
+    start_swtpm "$d"
+    mapfile -t tbase < <(qemu_base "$d")
+    log "Phase 4: tampered $file must not boot (cap ${tamper_timeout}s)"
+    timeout "$tamper_timeout" qemu-system-x86_64 "${tbase[@]}" \
+        -qmp unix:"$d/qmp.sock",server=on,wait=off -serial file:"$d/serial.log" &
+    local qemu_pid=$!
+    pids+=($qemu_pid)
+    sleep $(( tamper_timeout - 15 ))
+    python3 -I - "$d/qmp.sock" "$d/screen.ppm" <<'PY' || true
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+f = s.makefile("rw")
+f.readline()
+for cmd in ({"execute": "qmp_capabilities"}, {"execute": "screendump", "arguments": {"filename": sys.argv[2]}}):
+    f.write(json.dumps(cmd) + "\n"); f.flush(); f.readline()
+PY
+    wait "$qemu_pid" 2>/dev/null || true
+    if grep -aq "Linux version" "$d/serial.log"; then
+        log "[FAIL] tampered $file: the kernel started"
+        return 1
+    fi
+    log "[PASS] tampered $file: Limine refused to boot (screen: $d/screen.ppm)"
+    rm -f "$d/disk.raw"
+}
+
+if [[ $mode == secureboot ]]; then
+    ok=1
+    tamper initramfs initramfs-linux.img append || ok=0
+    tamper kernel vmlinuz-linux append || ok=0
+    tamper config limine.conf cmdline || ok=0
+    (( ok )) || { log "vm-test ($mode): FAIL (tampered boot files)"; exit 1; }
+fi
+
+log "vm-test ($mode): PASS"

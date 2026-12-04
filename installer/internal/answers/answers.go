@@ -33,6 +33,12 @@ type Answers struct {
 	// KernelCmdlineExtra is appended to the installed kernel command line
 	// (the VM test uses it for a serial console).
 	KernelCmdlineExtra string `json:"kernel_cmdline_extra,omitempty"`
+	// SkipSecureBootEnroll leaves the firmware's keys alone even when it
+	// is in Setup Mode: the system is still installed signed, and
+	// osmium-secureboot-enroll enrols the keys later. For machines where
+	// another OS seals its own disk key to PCR 7 (BitLocker), and for the
+	// VM test of the later-enrolment path. Not asked by the TUI.
+	SkipSecureBootEnroll bool `json:"skip_secure_boot_enroll,omitempty"`
 }
 
 // Validation errors. Callers can match them with errors.Is.

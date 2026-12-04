@@ -170,7 +170,7 @@ func (in *Installer) installBootloader(ctx context.Context, p plan.Plan, u UUIDs
 // the system is left signed and osmium-secureboot-enroll does this later.
 // A failed enrolment is reported, not fatal: the system still boots with
 // Secure Boot off.
-func (in *Installer) enrollSecureBoot(ctx context.Context) (SecureBootResult, error) {
+func (in *Installer) enrollSecureBoot(ctx context.Context, p plan.Plan) (SecureBootResult, error) {
 	fw, err := boot.ReadFirmware(in.EFIVars)
 	if err != nil {
 		return SecureBootResult{}, err
@@ -179,6 +179,10 @@ func (in *Installer) enrollSecureBoot(ctx context.Context) (SecureBootResult, er
 	in.log.InfoContext(ctx, "firmware", "uefi", fw.UEFI, "secure_boot_capable", fw.SecureBootCapable,
 		"secure_boot", fw.SecureBoot, "setup_mode", fw.SetupMode)
 	if !res.Capable || !fw.SetupMode {
+		return res, nil
+	}
+	if p.SkipSecureBootEnroll {
+		in.log.InfoContext(ctx, "firmware is in Setup Mode, but enrolment was turned off in the answers")
 		return res, nil
 	}
 	in.step(ctx, "Enrolling Secure Boot keys (firmware is in Setup Mode)")

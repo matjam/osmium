@@ -11,6 +11,8 @@ every check passed.
 """
 
 import argparse
+import codecs
+import json
 import re
 import socket
 import sys
@@ -38,6 +40,9 @@ class Serial:
         self.log = open(log_path, "ab", buffering=0)
         self.buf = ""
         self.raw = ""
+        # The serial line delivers a byte or a few at a time, splitting
+        # multi-byte UTF-8 characters across reads.
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def send(self, text):
         self.sock.sendall(text.encode())
@@ -74,7 +79,7 @@ class Serial:
             if not data:
                 raise EOFError("serial console closed")
             self.log.write(data)
-            self.raw = CONTROL.sub("", self.raw + data.decode("utf-8", errors="replace"))
+            self.raw = CONTROL.sub("", self.raw + self.decoder.decode(data))
             # An escape sequence split across reads stays in raw until the
             # rest arrives (from its first unmatched ESC, which may be the
             # start of an OSC whose terminator is itself split); such
@@ -110,6 +115,114 @@ def check(name, ok, detail=""):
     return ok
 
 
+# Checks every path in limine.conf carries the BLAKE2B hash of the file
+# on the ESP. Prints "HASH OK <file>" or "HASH BAD <file>" per path line.
+HASH_CHECK = (
+    "sh -c 'n=0; grep -E \"^[[:space:]]*(path|module_path):\" /boot/limine.conf > /tmp/lp; "
+    "while read -r k v; do n=$((n+1)); f=${v#boot():/}; h=${f#*#}; f=${f%%#*}; "
+    "[ \"$f\" != \"$h\" ] && [ \"$(b2sum /boot/$f | cut -d\" \" -f1)\" = \"$h\" ] "
+    "&& echo HASH OK $f || echo HASH BAD $f; done < /tmp/lp; echo PATHS $n'"
+)
+
+
+def check_boot_chain(s, sudo):
+    ok = True
+    rc, out = sudo(HASH_CHECK)
+    print(out.strip())
+    paths = re.search(r"PATHS (\d+)", out)
+    ok &= check("every limine.conf path has the file's current BLAKE2B hash",
+                rc == 0 and "HASH BAD" not in out and paths is not None and int(paths.group(1)) >= 2, out)
+    rc, out = sudo("ls /boot/EFI/limine/BOOTX64.EFI /boot/EFI/BOOT/BOOTX64.EFI")
+    ok &= check("Limine installed at EFI/limine and the fallback path", rc == 0, out)
+    rc, out = sudo("sbctl verify")
+    print(out.strip())
+    ok &= check("both Limine copies are signed",
+                re.search(r"✓ /boot/EFI/limine/BOOTX64.EFI is signed", out) is not None
+                and re.search(r"✓ /boot/EFI/BOOT/BOOTX64.EFI is signed", out) is not None, out)
+    rc, out = s.run("readlink /etc/initcpio/post/sbctl; systemctl is-enabled osmium-boot-update.path")
+    ok &= check("sbctl's kernel-signing post hook is masked, limine.conf watched",
+                "/dev/null" in out and "enabled" in out, out)
+    return ok
+
+
+def check_secureboot(s, sudo):
+    ok = True
+    rc, out = sudo("sbctl status --json")
+    print(out.strip())
+    try:
+        st = json.loads(out[out.index("{"):out.rindex("}") + 1])
+    except ValueError:
+        st = {}
+    ok &= check("sbctl: Secure Boot enabled", st.get("secure_boot") is True, out)
+    ok &= check("sbctl: firmware out of Setup Mode", st.get("setup_mode") is False, out)
+    ok &= check("sbctl: Microsoft keys enrolled too", "microsoft" in (st.get("vendors") or []), out)
+    rc, out = s.run("bootctl status --no-pager 2>/dev/null | grep -i 'secure boot'")
+    print(out.strip())
+    ok &= check("bootctl: Secure Boot enabled (user)", re.search(r"Secure Boot: enabled \(user\)", out) is not None, out)
+    # The reseal runs once, at the first Secure Boot boot. Wait for it.
+    for _ in range(60):
+        rc, out = s.run("systemctl show -P ActiveState osmium-tpm-reseal.service")
+        if "activating" not in out:
+            break
+        time.sleep(2)
+    rc, out = s.run("systemctl show -P Result osmium-tpm-reseal.service; test -e /var/lib/osmium/tpm-reseal-pending && echo PENDING")
+    ok &= check("TPM reseal ran and nothing is pending", "success" in out and "PENDING" not in out, out)
+    return ok
+
+
+def enroll_secureboot(s, sudo):
+    """Run osmium-secureboot-enroll as a user would after putting the
+    firmware in Setup Mode. The TPM2 slot must become provisional."""
+    ok = True
+    rc, out = sudo("sbctl status --json")
+    ok &= check("firmware is in Setup Mode before enrolling", '"setup_mode": true' in out or '"setup_mode":true' in out, out)
+    rc, out = sudo("osmium-secureboot-enroll 2>&1", timeout=300)
+    print(out.strip())
+    ok &= check("osmium-secureboot-enroll succeeds", rc == 0 and "Done." in out, out)
+    rc, out = sudo("cat /var/lib/osmium/tpm-reseal-pending")
+    ok &= check("reseal marker written", rc == 0 and "/dev/disk/by-uuid/" in out, out)
+    rc, out = sudo("cryptsetup luksDump /dev/vda2")
+    slots = re.findall(r"^\s+(\d+): luks2", out, re.M)
+    ok &= check("still exactly two key slots (TPM2 + recovery)", len(slots) == 2 and "systemd-recovery" in out, out)
+    ok &= check("TPM2 slot bound to no PCRs until Secure Boot is on",
+                re.search(r"tpm2-hash-pcrs:\s*$", out, re.M) is not None, out)
+    return ok
+
+
+def check_snapper(s, sudo, first_boot):
+    ok = True
+    rc, out = sudo("snapper --no-headers -c root list --columns number,type,description")
+    print(out.strip())
+    ok &= check("snapper root config has the 'Fresh install' snapshot", rc == 0 and "Fresh install" in out, out)
+    if not first_boot:
+        ok &= check("pacman pre/post snapshots survived the reboot",
+                    re.search(r"\bpre\b", out) is not None and re.search(r"\bpost\b", out) is not None, out)
+    rc, out = sudo("btrfs subvolume show /.snapshots")
+    ok &= check("/.snapshots is the @snapshots subvolume", rc == 0 and re.search(r"Name:\s*@snapshots", out) is not None, out)
+    rc, out = s.run("cat /etc/pacman.d/mirrorlist")
+    servers = re.findall(r"^Server = (\S+)", out, re.M)
+    ok &= check("installed mirrorlist has several mirrors", len(servers) >= 4, out)
+    return ok
+
+
+def check_kernel_update(s, sudo):
+    """Reinstall the kernel: snap-pac must snapshot around it, mkinitcpio
+    must run our post hook (not sbctl's) and pacman our hook."""
+    ok = True
+    rc, before = sudo("snapper --no-headers -c root list --columns number")
+    rc, out = sudo("pacman -S --noconfirm linux 2>&1", timeout=600)
+    print(out[-3000:])
+    ok &= check("pacman reinstalls the kernel", rc == 0, out[-2000:])
+    ok &= check("mkinitcpio ran the osmium-boot post hook", "Running post hook: [osmium-boot]" in out, out[-2000:])
+    ok &= check("sbctl's post hook did not sign the kernel", "Running post hook: [sbctl]" not in out, out[-2000:])
+    ok &= check("pacman ran the osmium-boot hook", "Updating Limine hashes" in out, out[-2000:])
+    rc, after = sudo("snapper --no-headers -c root list --columns number")
+    ok &= check("snap-pac took pre and post snapshots",
+                len(after.split()) >= len(before.split()) + 2, before + " -> " + after)
+    ok &= check_boot_chain(s, sudo)
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True)
@@ -121,6 +234,12 @@ def main():
     ap.add_argument("--boot-timeout", type=int, default=600)
     ap.add_argument("--prompt-user", action="store_true",
                     help="answer systemd-homed-firstboot's interactive prompts instead of expecting a credential")
+    ap.add_argument("--first-boot", action="store_true",
+                    help="this is the first boot: also update the kernel with pacman and check the hooks")
+    ap.add_argument("--enroll-secureboot", action="store_true",
+                    help="finish by running osmium-secureboot-enroll (firmware in Setup Mode)")
+    ap.add_argument("--secureboot", action="store_true",
+                    help="expect Secure Boot on with our keys, and the TPM2 slot resealed to PCR 7")
     args = ap.parse_args()
 
     s = Serial(args.socket, args.log)
@@ -200,6 +319,12 @@ def main():
     def sudo(cmd, timeout=120):
         return s.run(f"echo '{args.password}' | sudo -S -p '' {cmd}", timeout)
 
+    if args.secureboot:
+        ok &= check_secureboot(s, sudo)
+    else:
+        rc, out = s.run("bootctl status --no-pager 2>/dev/null | grep -i 'secure boot'")
+        print(out.strip())
+
     rc, out = sudo("cryptsetup status root")
     if args.encrypted:
         ok &= check("root is an active LUKS2 mapping", rc == 0 and "LUKS2" in out, out)
@@ -227,11 +352,19 @@ def main():
     for sv in ["@home", "@var_log", "@pkg", "@snapshots"]:
         ok &= check(f"subvolume {sv} exists", re.search(rf"path {re.escape(sv)}\s*$", out, re.M) is not None, out)
 
+    ok &= check_boot_chain(s, sudo)
+    ok &= check_snapper(s, sudo, args.first_boot)
+    if args.first_boot:
+        ok &= check_kernel_update(s, sudo)
+
     rc, out = s.run("systemctl is-enabled systemd-homed.service systemd-homed-firstboot.service NetworkManager.service")
     ok &= check("homed, homed-firstboot and NetworkManager enabled", rc == 0, out)
     rc, out = s.run("systemctl --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)
     ok &= check("no failed units", count is not None and count.group(1) == "0", out)
+
+    if args.enroll_secureboot:
+        ok &= enroll_secureboot(s, sudo)
 
     s.line(f"echo '{args.password}' | sudo -S -p '' systemctl poweroff")
     try:

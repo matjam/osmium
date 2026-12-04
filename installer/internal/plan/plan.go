@@ -19,6 +19,8 @@ type Plan struct {
 	Encrypt bool
 	// KernelCmdlineExtra is appended to the kernel command line.
 	KernelCmdlineExtra string
+	// SkipSecureBootEnroll leaves firmware keys alone even in Setup Mode.
+	SkipSecureBootEnroll bool
 }
 
 const (

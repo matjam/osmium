@@ -120,7 +120,7 @@ func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err 
 	if err := in.installBootloader(ctx, p, uuids); err != nil {
 		return res, err
 	}
-	res.SecureBoot, err = in.enrollSecureBoot(ctx)
+	res.SecureBoot, err = in.enrollSecureBoot(ctx, p)
 	if err != nil {
 		return res, err
 	}

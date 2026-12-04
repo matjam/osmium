@@ -146,12 +146,13 @@ func bootTool() string {
 
 func planFor(a answers.Answers, encrypt bool) plan.Plan {
 	return plan.Plan{
-		Disk:               a.Disk,
-		Hostname:           a.Hostname,
-		Timezone:           a.Timezone,
-		Keymap:             a.Keymap,
-		Encrypt:            encrypt,
-		KernelCmdlineExtra: a.KernelCmdlineExtra,
+		Disk:                 a.Disk,
+		Hostname:             a.Hostname,
+		Timezone:             a.Timezone,
+		Keymap:               a.Keymap,
+		Encrypt:              encrypt,
+		KernelCmdlineExtra:   a.KernelCmdlineExtra,
+		SkipSecureBootEnroll: a.SkipSecureBootEnroll,
 	}
 }
 
