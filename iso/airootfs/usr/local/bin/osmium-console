@@ -19,6 +19,8 @@ if [[ ${1:-} == --session ]]; then
     # Inside kmscon: it reached us, so its display works. kmscon starts
     # us with an empty environment, and starts us again when we exit.
     touch "$marker"
+    # /etc/profile uses unset variables.
+    set +u
     # shellcheck disable=SC1091
     source /etc/profile
     export HOME=/root TERM=xterm-256color COLORTERM=truecolor OSMIUM_CONSOLE=kmscon
