@@ -24,7 +24,9 @@ Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl` and `python3`:
 
     tools/vm-test              # TPM2 path: encrypted root
     tools/vm-test --no-tpm     # no TPM: plain root
+    tools/vm-test --prompt-user  # answer homed-firstboot's prompts on the console instead of a credential
     tools/vm-test --skip-build # reuse the newest ISO in out/
+    OSMIUM_TEST_INSTALLER=1 tools/vm-test --skip-build  # run a fresh installer build, not the ISO's
 
 The test is headless. It boots the ISO with the answers file passed as a
 systemd credential, installs unattended to a 24 GiB virtual disk, then boots
