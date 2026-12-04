@@ -51,16 +51,20 @@ mkdir -p "$work/src" "$out" "$repo/work/pkgcache"
 tarball="$work/src/osmium-$ver.tar.gz"
 [[ -f $tarball ]] || git -C "$repo" archive --format=tar.gz --prefix=osmium/ -o "$tarball" HEAD
 
-# Chroot configuration: devtools' extra repos with Osmium's mirrors and
-# the shared package cache.
+# Chroot configuration: devtools' extra repos with Osmium's mirrors
+# written in as Server lines (the file is copied into the chroot, where a
+# host path would not resolve) and the shared package cache.
 mirrors="$repo/packages/osmium-base/root/etc/pacman.d/osmium-arch-mirrorlist"
 conf="$work/pacman.conf"
-sed -e "s|^Include = /etc/pacman.d/mirrorlist|Include = $mirrors|" \
-    -e "s|^#CacheDir.*|CacheDir = $repo/work/pkgcache/|" \
+servers="$(grep '^Server = ' "$mirrors" | sed 's/[&|]/\\&/g' | sed ':a;N;$!ba;s/\n/\\n/g')"
+sed -e "s|^Include = /etc/pacman.d/mirrorlist|$servers|" \
     /usr/share/devtools/pacman.conf.d/extra.conf > "$conf"
-grep -q "^CacheDir = $repo/work/pkgcache/" "$conf" || sed -i "/^\[options\]/a CacheDir = $repo/work/pkgcache/" "$conf"
+sed -i -e '/^#\?CacheDir/d' -e "/^\[options\]/a CacheDir = $repo/work/pkgcache/" "$conf"
+grep -q '^Server = https://geo.mirror.pkgbuild.com' "$conf" || die "could not write the mirrors into $conf"
 makepkg_conf="$work/makepkg.conf"
 cp /usr/share/devtools/makepkg.conf.d/x86_64.conf "$makepkg_conf"
+rm -rf "$makepkg_conf.d"
+cp -r /usr/share/devtools/makepkg.conf.d/x86_64.conf.d "$makepkg_conf.d"
 printf 'PACKAGER="Osmium <packaging@osmium.invalid>"\n' >> "$makepkg_conf"
 
 chroot="$work/chroot"
@@ -73,11 +77,17 @@ else
     timeout "$build_timeout" arch-nspawn -C "$conf" -M "$makepkg_conf" "$chroot/root" pacman -Syu --noconfirm
 fi
 
+# Dependencies first: packages that others depend on are built (and
+# installed into the build chroot with -I) before them.
+order=(osmium-keyring osmium-boot osmium-base)
 if (( $# )); then
     pkgs=("$@")
 else
-    pkgs=()
-    for d in "$repo"/packages/*/; do pkgs+=("$(basename "$d")"); done
+    pkgs=("${order[@]}")
+    for d in "$repo"/packages/*/; do
+        n="$(basename "$d")"
+        [[ " ${order[*]} " == *" $n "* ]] || pkgs+=("$n")
+    done
 fi
 
 built=()
@@ -100,8 +110,16 @@ for name in "${pkgs[@]}"; do
         continue
     fi
 
+    # Osmium packages this one depends on come from out/repo.
+    install_args=()
+    while read -r dep; do
+        f="$(ls -t "$out/$dep"-r*.pkg.tar.zst 2>/dev/null | head -n1)"
+        [[ -n $f ]] || die "$name depends on $dep, which is not built yet"
+        install_args+=(-I "$f")
+    done < <(cd "$stage" && makepkg --printsrcinfo | awk '$1 == "depends" && $3 ~ /^osmium-/ {print $3}')
+
     log "Building $name $ver"
-    (cd "$stage" && PKGDEST="$stage" timeout "$build_timeout" makechrootpkg -c -r "$chroot")
+    (cd "$stage" && PKGDEST="$stage" timeout "$build_timeout" makechrootpkg -c -r "$chroot" "${install_args[@]}")
     for f in "${files[@]}"; do
         pkg="$stage/$(basename "$f")"
         [[ -f $pkg ]] || die "$name: makechrootpkg did not produce $(basename "$f")"
