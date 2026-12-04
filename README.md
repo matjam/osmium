@@ -6,17 +6,115 @@ Status: being built. The design lives in the Gandalf vault (project:osmium).
 
 ## Layout
 
-- `installer/` — `osmium-install`, the Go installer (Bubble Tea TUI, or unattended with `--answers file.json`), and `osmium-boot`, which keeps the installed system's Secure Boot chain in step after updates.
+- `installer/` — the Go code: `osmium-install`, the installer (Bubble Tea TUI, or unattended with `--answers file.json`); `osmium-boot`, which keeps the installed system's Secure Boot chain and snapshot boot entries in step after updates; and `osmium`, the system tool (for now: migrations).
+- `packages/` — PKGBUILDs for the Osmium repository. Each package's files live under `packages/<name>/root/` at their installed paths.
 - `iso/` — the archiso profile for the installer ISO (UEFI only). It boots straight into the installer on tty1.
 - `tools/` — build and test scripts. Build outputs go to `work/` and `out/` (both gitignored).
 
+## Packages and the repository
+
+Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
+
+- `osmium-keyring` — the Osmium packaging key, installed the Arch way
+  (`/usr/share/pacman/keyrings/osmium{.gpg,-trusted,-revoked}`, then
+  `pacman-key --populate osmium`), so pacman trusts the repository with the
+  default `SigLevel`.
+- `osmium-boot` — `osmium-boot`, `osmium-secureboot-enroll`, the mkinitcpio
+  hooks, the pacman hook, the systemd units and a preset that enables them.
+- `osmium-base` — depends on the base system (kernel, firmware, btrfs,
+  LUKS, snapper, NetworkManager, ...) and ships the configuration every
+  Osmium machine shares, in package-owned paths: homed and zram defaults
+  under `/usr/lib/systemd`, the homed-firstboot and systemd-firstboot
+  drop-ins, the sudoers drop-in, snapper's config template, the mirror
+  lists, systemd presets and the `osmium` migration runner.
+- `osmium-desktop`, `osmium-apps` and `osmium-config-*` arrive in
+  milestone 4 as further directories under `packages/`.
+
+Only machine-specific files stay written by the installer: fstab,
+crypttab, hostname, hosts, locale, vconsole, limine.conf, mkinitcpio's
+HOOKS, snapper's root config (copied from the template) and pacman.conf
+(the stock file with `[osmium]` added above `[core]`).
+
+Build the packages and the repository (needs `devtools`; uses sudo for
+the chroot):
+
+    tools/build-packages            # all packages
+    tools/build-packages osmium-boot
+
+Packages are built in a clean chroot (`work/packages/chroot`, made with
+`mkarchroot`, using Osmium's Arch mirror list) from a `git archive` of
+HEAD, so a package always matches committed code; uncommitted changes are
+not built. `pkgver` is `r<commit count>.g<hash>`. The signed packages and
+the signed database `osmium.db` land in `out/repo/`.
+
+### The signing key
+
+The packaging key is an ed25519 GnuPG key without a passphrase, kept
+outside the repository in its own GnuPG home:
+
+    ~/.local/share/osmium/signing/gnupg        # GNUPGHOME (private key)
+    ~/.local/share/osmium/signing/fingerprint  # the key build-packages signs with
+
+Only the public key is committed, in `packages/osmium-keyring/`.
+`build-packages` refuses to run if that public key is not the signing
+key. Never commit the private key; back up the signing directory instead.
+To make a key on a new machine:
+
+    export GNUPGHOME=~/.local/share/osmium/signing/gnupg
+    mkdir -p -m 700 "$GNUPGHOME"
+    gpg --batch --pinentry-mode loopback --passphrase '' \
+        --quick-generate-key "Osmium Packaging Key <packaging@osmium.invalid>" ed25519 sign never
+    gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}' > ~/.local/share/osmium/signing/fingerprint
+
+then export it into `packages/osmium-keyring/osmium.gpg` and
+`osmium-trusted` (`<fingerprint>:4:`).
+
+### Where installed systems get packages
+
+The ISO carries the repository at `/var/lib/osmium/repo`; its
+`pacman.conf` lists `[osmium]` above `[core]`, and the installer
+pacstraps `osmium-base` and `osmium-boot` from it. The installed system
+gets a copy of that repository at the same path and an `[osmium]` entry
+whose servers are in `/etc/pacman.d/osmium-mirrorlist` (owned by
+osmium-base): for now `Server = file:///var/lib/osmium/repo`, so
+`pacman -Syu` works with no repository host. Moving the repository to a
+web host is a one-line change to that file in osmium-base.
+
+## Configuration layering and migrations
+
+Defaults are read-only: in `/usr/share/osmium/` (or `/etc/xdg` and
+`/usr/lib/...` where the program reads them there). A user's or
+administrator's own files include or override them; `~/.config` is seeded
+once from `/etc/skel`. Packages never overwrite user files.
+
+Changes that cannot be expressed that way are numbered, idempotent
+migrations, shipped as executables named `NNNN-description`:
+
+- system migrations in `/usr/share/osmium/migrations/system/` run as root
+  from a pacman hook (`osmium migrate system`) after the package that
+  ships them is installed; what has run is recorded in
+  `/var/lib/osmium/migrations/system`.
+- user migrations in `/usr/share/osmium/migrations/user/` run at each
+  login from the user unit `osmium-migrate.service` (`osmium migrate
+  user`), when the homed home is mounted; what has run is recorded in
+  the home, in `~/.local/state/osmium/migrations`.
+
+They run in number order; the first failure stops the run and is retried
+next time. A migration must check before it changes anything and never
+replace a file that is already there.
+
 ## Building the ISO
 
-Needs `archiso`, `go` and sudo (mkarchiso runs as root):
+Needs `archiso`, `devtools`, `go` and sudo (mkarchiso runs as root):
 
     tools/build-iso
 
-The ISO lands in `out/osmium-YYYY.MM.DD-x86_64.iso`. Packages are cached in `work/pkgcache`.
+It runs `tools/build-packages` first (`OSMIUM_SKIP_PACKAGES=1` uses
+`out/repo` as it is) and copies the repository onto the ISO. The ISO's
+own Osmium packages (`osmium-keyring`) are verified against a build-only
+keyring in `work/iso-keyring`, never the host's. The ISO lands in
+`out/osmium-YYYY.MM.DD-x86_64.iso`. Packages are cached in
+`work/pkgcache`.
 
 ## Testing in a VM
 
@@ -35,10 +133,16 @@ systemd credential, installs unattended to a 24 GiB virtual disk, then boots
 the installed disk with a `home.create.osmtest` credential so
 systemd-homed-firstboot creates the user, logs in on the serial console and
 checks the home is a LUKS homed home, root's LUKS slots (TPM2 + recovery key),
-the subvolumes, the Limine hashes and signatures, snapper, and that no unit
-failed. On that first boot it reinstalls the kernel with pacman and checks
-snap-pac snapshotted it and the hooks refreshed the boot chain; a second boot
-then checks the updated system still boots without a password.
+the subvolumes, the Limine hashes and signatures, snapper, the snapshot
+boot entries, the migrations (system and user), `/etc/crypttab`, and that
+no unit failed. On that first boot it checks the `[osmium]` repository
+(listed first, signed and verified, the key in pacman's keyring,
+`pacman -Syu`), then reinstalls the kernel with pacman and checks snap-pac
+snapshotted it and the hooks refreshed the boot chain; a second boot then
+checks the updated system still boots without a password. The last
+regular boot writes a marker to `/` and sets Limine's one-shot entry
+(`bootctl set-oneshot`) to the newest snapshot; the next boot must come
+up in that snapshot, on a tmpfs overlay, without the marker.
 
 `--secureboot` uses OVMF's Secure Boot build with an empty variable store
 (Setup Mode), so the installer enrols its keys. The checks add `sbctl status`
@@ -65,17 +169,20 @@ fallback `\EFI\BOOT\BOOTX64.EFI`. Both read `limine.conf` at the ESP root
 (`/boot/limine.conf`). With Secure Boot on, Limine refuses any file whose
 hash does not match and any config that is not the enrolled one.
 
-`osmium-boot update` (in `/usr/local/bin`, built from
-`installer/cmd/osmium-boot`) redoes all of that and is idempotent. It runs
-from:
+`osmium-boot update` (in `/usr/bin`, from the osmium-boot package)
+redoes all of that, regenerates the snapshot entries, and is idempotent.
+It runs from:
 
-- `/etc/initcpio/post/osmium-boot`, after every initramfs build (kernel
-  updates, microcode, `mkinitcpio -P`). sbctl's own post hook, which signs
-  the kernel in place and would change its hash afterwards, is masked by
-  `/etc/initcpio/post/sbctl -> /dev/null`; the kernel needs no signature
-  because Limine, not the firmware, loads it and checks its hash.
-- `/etc/pacman.d/hooks/zzz-osmium-boot.hook`, when the limine package (or a
-  kernel) changes.
+- `/usr/lib/initcpio/post/zz-osmium-boot`, after every initramfs build
+  (kernel updates, microcode, `mkinitcpio -P`). mkinitcpio runs post hooks
+  by name, `/etc/initcpio/post` before `/usr/lib/initcpio/post`, so this
+  runs after sbctl's post hook, which signs the kernel on the ESP in
+  place: the hash recorded is of the final file. The signature is
+  harmless (Limine, not the firmware, loads the kernel and checks it by
+  hash), so sbctl's hook is left alone rather than masked from /etc.
+- `/usr/share/libalpm/hooks/zzz-osmium-boot.hook`, after every pacman
+  transaction (after snap-pac's post snapshot).
+- `snapper-cleanup.service` (a drop-in), after snapper deletes snapshots.
 - `osmium-boot-update.path`, when `/boot/limine.conf` is edited.
 
 If the firmware is in Setup Mode at install time, the installer enrols the
@@ -102,13 +209,33 @@ snapper manages `/` (the `@` subvolume) with the `root` config, keeping
 snapshots in the top-level `@snapshots` subvolume at `/.snapshots`.
 snap-pac takes a pre and post snapshot around every pacman transaction;
 the number cleanup keeps 20 (10 important). Timeline snapshots are off.
-The installer takes a "Fresh install" snapshot last. Booting snapshots
-from Limine is not done yet (see the follow-ups in the vault).
+The installer takes a "Fresh install" snapshot last.
+
+Limine's menu has a "Snapshots" directory with an entry for each of the
+newest snapshots (5 by default; `SNAPSHOT_ENTRIES` in
+`/etc/osmium/boot.conf`, defaults in `/usr/share/osmium/boot.conf`). Each
+boots the snapshot's own kernel with the initramfs osmium-boot recorded
+for that kernel version (the ESP's initramfs is replaced at each kernel
+update, so osmium-boot keeps a copy per version). The copies live in
+`/boot/osmium/snapshots`, named by version and content hash so identical
+files are stored once, and use at most `SNAPSHOT_ESP_BUDGET_MIB` (512) of
+the 1 GiB ESP; older snapshots lose their entries first. Every path is
+hashed into limine.conf like the main entry's, so Secure Boot holds.
+
+A snapshot is read-only, so its entry boots with
+`systemd.volatile=overlay`: the initramfs (with osmium-boot's
+`osmium-snapshot` mkinitcpio hook) lays a tmpfs over the snapshot, the
+system boots normally, and changes are lost at shutdown. Making a
+snapshot the permanent root is not automated yet. To boot one from a
+running system:
+`systemctl reboot --boot-loader-entry=...` or `bootctl set-oneshot`.
 
 ## Mirrors
 
-The ISO build, the live ISO and the installed system share one mirror list,
-`plan.Mirrors` in the installer (`osmium-install --print-mirrorlist`):
+The ISO build, the package build chroot, the live ISO and the installed
+system share one Arch mirror list,
+`packages/osmium-base/root/etc/pacman.d/osmium-arch-mirrorlist` (installed
+by osmium-base and included by pacman.conf for `[core]` and `[extra]`):
 Arch's own mirrors first, then independent ones. pacman moves to the next
 server when one fails or is out of sync.
 
