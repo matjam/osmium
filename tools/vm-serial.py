@@ -257,6 +257,10 @@ def check_repo(s, sudo, key_fpr):
                     "systemctl --user is-enabled osmium-migrate.service")
     ok &= check("presets: NetworkManager and Osmium's units on, networkd and resolved off",
                 out.split() == ["disabled", "disabled", "enabled", "enabled", "enabled"], out)
+    rc, out = s.run("cat /sys/module/zswap/parameters/enabled; swapon --noheadings --show=NAME; "
+                    "sysctl -n vm.swappiness vm.page-cluster")
+    ok &= check("swap is zram only, zswap is off, zram sysctls applied",
+                out.split() == ["N", "/dev/zram0", "180", "0"], out)
     return ok
 
 
