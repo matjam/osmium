@@ -2,7 +2,7 @@
 
 A personal, opinionated Arch Linux desktop: an installer ISO plus a pacman repository of configuration packages. Arch is the only upstream.
 
-Status: being built. The design lives in the Gandalf vault (project:osmium).
+Status: being built. It installs and boots (LUKS root unlocked by the TPM, Secure Boot, systemd-homed encrypted homes, snapshots); the desktop is in progress. Built for one person's machines and shared as-is.
 
 ## Layout
 
