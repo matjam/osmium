@@ -71,7 +71,8 @@ for arg in "$@"; do
 done
 
 install_timeout="${OSMIUM_INSTALL_TIMEOUT:-2400}"
-boot_timeout="${OSMIUM_BOOT_TIMEOUT:-900}"
+# The desktop boot also tours the apps twice (around a wallpaper change).
+boot_timeout="${OSMIUM_BOOT_TIMEOUT:-$([[ $mode == desktop ]] && echo 2400 || echo 900)}"
 tamper_timeout="${OSMIUM_TAMPER_TIMEOUT:-90}"
 ovmf_code=/usr/share/edk2/x64/OVMF_CODE.4m.fd
 # The blank variable store has no keys enrolled: Setup Mode.

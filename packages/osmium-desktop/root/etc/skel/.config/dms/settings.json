@@ -11,5 +11,7 @@
   "matugenTemplateFirefox": true,
   "matugenTemplateKcolorscheme": true,
   "hyprlandResizeOnBorder": true,
-  "hyprlandBorderGrabArea": 12
+  "hyprlandBorderGrabArea": 12,
+  "greeterRememberLastUser": true,
+  "greeterRememberLastSession": true
 }

@@ -456,11 +456,15 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
                 return
             q.keys("meta_l-q")
             time.sleep(1.5)
+        # Something asked a question (unsaved changes): end it.
+        s.run(f"{hypr} clients -j | jq -r '.[].pid' | xargs -r kill")
+        time.sleep(2)
 
     def app(cmd, cls, name, wait=40):
         # As the launcher starts apps: in the user manager, with the
         # session environment Hyprland exported to it.
-        s.run(f"{env} systemd-run --user --collect --quiet {cmd}")
+        unit = f"osmium-tour-{name}-{int(time.time())}"
+        s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} {cmd}")
         out = ""
         for _ in range(wait // 2):
             time.sleep(2)
@@ -469,6 +473,9 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
                 break
         time.sleep(3)
         shot(q, shots, name)
+        if cls not in out:
+            print(f"clients:\n{out.strip()}")
+            print(s.run(f"journalctl --user -u {unit} -n 30 --no-pager -o cat")[1].strip())
         return cls in out
 
     def sums():
@@ -494,6 +501,17 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
     ok &= check("the portal tells apps to be dark (color-scheme 1)", re.search(r"u 1\b", out) is not None, out)
     rc, out = s.run("id -nG")
     ok &= check("the user is in the greeter group (publishes the theme to the login screen)", "greeter" in out.split(), out)
+    rc, out = s.run("pacman -Q gtk4 libadwaita gnome-text-editor adwaita-icon-theme nautilus; "
+                    "grep -nE 'accent|window_bg_color|headerbar_bg|view_bg' ~/.config/gtk-4.0/dank-colors.css | head -n 20; "
+                    "cat ~/.config/gtk-4.0/gtk.css; gsettings get org.gnome.desktop.interface accent-color; "
+                    "gsettings list-recursively org.gnome.TextEditor | grep -E 'recolor|style-scheme|font'; "
+                    "ls /usr/share/icons/Adwaita/scalable/places/ | grep -c folder; grep -lE 'accent' /usr/share/icons/Adwaita/scalable/places/folder*.svg | head -n 3; "
+                    "systemctl --user show-environment | grep -E 'GTK|DMS|QT|LIBGL'; "
+                    "grep -raoE '.{0,300}(DMS_ENABLE_GTK_REFRESH|gtk-theme-name|reduced-motion|enable-animations).{0,300}' /usr/bin/dms /usr/share/quickshell 2>/dev/null | tr -s ' ' | head -c 3000")
+    print("gtk details:\n" + out.strip())
+    rc, out = s.run("pacman -Q firefox; bsdtar -xOf /usr/lib/firefox/browser/omni.ja defaults/preferences/firefox.js 2>/dev/null | grep -nE 'native-theme|toolbar-theme'; "
+                    "bsdtar -xOf /usr/lib/firefox/omni.ja greprefs.js 2>/dev/null | grep -nE 'native-theme'; grep -aoE 'browser\\.theme\\.native[a-z-]*' /usr/lib/firefox/libxul.so | sort -u")
+    print("firefox theme prefs:\n" + out.strip())
     rc, out = s.run(f"{env} timeout 90 dms doctor 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | tail -n 70", 120)
     print("dms doctor:\n" + out.strip())
 
@@ -511,23 +529,23 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
         pdf = pdf[-1] if pdf else ""
         r &= check(f"{tag}: Papers opens a PDF", app(f"papers {pdf}", "org.gnome.Papers", f"{tag}-papers"), pdf)
         q.keys("meta_l-q"); time.sleep(2)
-        r &= check(f"{tag}: Text Editor opens", app("gnome-text-editor", "org.gnome.TextEditor", f"{tag}-text-editor"))
-        typ("Osmium: one palette.")
-        time.sleep(1)
-        shot(q, shots, f"{tag}-text-editor")
-        q.keys("ctrl-a"); q.keys("delete")
+        r &= check(f"{tag}: Text Editor opens", app("gnome-text-editor /etc/os-release", "org.gnome.TextEditor", f"{tag}-text-editor"))
         q.keys("meta_l-q"); time.sleep(2)
+        close_all()
         r &= check(f"{tag}: Qt (qt6ct) opens", app("qt6ct", "qt6ct", f"{tag}-qt6ct"))
         q.keys("meta_l-q"); time.sleep(2)
+        close_all()
         r &= check(f"{tag}: Ghostty opens", app("ghostty", "com.mitchellh.ghostty", f"{tag}-ghostty"))
         typ("ls --color /usr/share\n")
         time.sleep(2)
         shot(q, shots, f"{tag}-ghostty")
-        typ("pkexec true\n")
-        time.sleep(5)
+        q.keys("meta_l-q"); time.sleep(2)
+        close_all()
+        # A polkit question, as any app would ask it: DMS's agent answers.
+        s.run(f"{env} systemd-run --user --collect --quiet pkexec true")
+        time.sleep(6)
         shot(q, shots, f"{tag}-polkit")
         q.keys("esc"); time.sleep(2)
-        q.keys("meta_l-q"); time.sleep(2)
         r &= check(f"{tag}: Firefox opens", app("firefox", "firefox", f"{tag}-firefox", 90))
         time.sleep(10)
         shot(q, shots, f"{tag}-firefox")
@@ -552,9 +570,15 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
 
     before = sums()
     ok &= round_("blue")
+    # Windows already open when the wallpaper changes: GTK 4 (4.22 and
+    # later) and Ghostty restyle in place.
+    close_all()
+    app("nautilus --new-window", "org.gnome.Nautilus", "live-before")
+    app("ghostty", "com.mitchellh.ghostty", "live-before")
     rc, out = s.run(f"{env} dms ipc call wallpaper set /usr/share/backgrounds/osmium/osmium-ember.jpg")
     print(out.strip())
     time.sleep(25)  # matugen, the templates, the GTK patch, the greeter slot
+    shot(q, shots, "live-after")
     after = sums()
     print(f"palette files before: {before}\npalette files after:  {after}")
     for k in THEMED_FILES:
@@ -568,6 +592,8 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
         s.run(f"loginctl terminate-session {sid}")
         time.sleep(25)
         shot(q, shots, "greeter-after-logout")
+        print(s.run("cat /var/cache/dms-greeter/.local/state/memory.json; echo; "
+                    f"grep -o '\"greeterRemember[^,]*' /var/cache/dms-greeter/users/{user}/settings.json ~/.config/dms/settings.json")[1].strip())
     return ok
 
 
@@ -657,7 +683,7 @@ def check_desktop(s, sudo, q, shots, user, password):
     # window opens). If a trial run shows that, apps started from now on
     # render OpenGL in software; Hyprland and DMS keep the GPU. Real
     # hardware needs none of this.
-    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 40 ghostty 2>&1 | grep -iE 'BadMatch|error|warning' | tail -n 8", 90)
+    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 40 ghostty 2>&1 | tail -n 20", 90)
     print(out.strip())
     if "BadMatch" in out:
         print("virgl offers no OpenGL 4.3 here: apps render in software")
@@ -672,6 +698,8 @@ def check_desktop(s, sudo, q, shots, user, password):
     time.sleep(3)
     shot(q, shots, "terminal")
     ok &= check("Super+Return opens Ghostty", "com.mitchellh.ghostty" in out, out)
+    if "com.mitchellh.ghostty" not in out:
+        print(s.run("journalctl --user -b -n 400 --no-pager -o short | grep -iE 'ghostty|egl|opengl' | tail -n 30")[1].strip())
     press("meta_l-e", "nautilus", 15)
     rc, out = s.run(f"{hypr} clients | grep -E 'class:' ")
     print(out.strip())
@@ -686,8 +714,55 @@ def check_desktop(s, sudo, q, shots, user, password):
     rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)
     ok &= check("no failed user units", count is not None and count.group(1) == "0", out)
-    ok &= ux_tour(s, sudo, q, shots, user, password, uid, env, hypr)
+    if os.environ.get("OSMIUM_HOLD"):
+        hold(s, q, shots, lambda: ux_tour(s, sudo, q, shots, user, password, uid, env, hypr))
+    else:
+        ok &= ux_tour(s, sudo, q, shots, user, password, uid, env, hypr)
     return ok
+
+
+def hold(s, q, shots, tour):
+    """OSMIUM_HOLD=1: keep the logged-in desktop up for debugging. Write a
+    command to <vm>/hold.cmd; its output appears in <vm>/hold.out. Shell
+    lines run on the serial console as the user; "!shot NAME", "!keys
+    COMBO", "!type TEXT", "!tour" and "!quit" drive the rest. Ends after
+    "!quit" or 40 idle minutes."""
+    from qmp import char_combo
+    vm = os.path.dirname(os.path.abspath(shots))
+    cmdf, outf = os.path.join(vm, "hold.cmd"), os.path.join(vm, "hold.out")
+    print(f"holding: write commands to {cmdf}", flush=True)
+    idle = time.monotonic()
+    while time.monotonic() - idle < 2400:
+        if not os.path.exists(cmdf):
+            time.sleep(1)
+            continue
+        cmd = open(cmdf).read().strip()
+        os.unlink(cmdf)
+        idle = time.monotonic()
+        out = ""
+        try:
+            if cmd == "!quit":
+                break
+            elif cmd.startswith("!shot "):
+                out = shot(q, shots, cmd.split(None, 1)[1])
+            elif cmd.startswith("!keys "):
+                for k in cmd.split()[1:]:
+                    q.keys(k)
+                    time.sleep(0.3)
+            elif cmd.startswith("!type "):
+                for c in cmd.split(" ", 1)[1]:
+                    q.keys(char_combo(c))
+                    time.sleep(0.08)
+            elif cmd == "!tour":
+                out = f"tour ok={tour()}"
+            else:
+                rc, out = s.run(cmd, 600)
+                out = f"{out}\n[rc={rc}]"
+        except Exception as e:  # noqa: BLE001
+            out = f"error: {e!r}"
+        with open(outf + ".new", "w") as f:
+            f.write(str(out))
+        os.replace(outf + ".new", outf)
 
 
 def main():
@@ -784,6 +859,8 @@ def main():
     check(f"console login as {args.user}", True)
     s.line("export TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat; stty -echo")
     time.sleep(1)
+    if q and os.environ.get("OSMIUM_HOLD") == "early":
+        hold(s, q, args.shots, lambda: None)
 
     rc, out = s.run("whoami")
     ok &= check("shell runs as the homed user", rc == 0 and args.user in out, out)
@@ -795,7 +872,7 @@ def main():
     ok &= check("home is active", re.search(r"State:\s*active", out) is not None, out)
     ok &= check("home file system is btrfs", re.search(r"File System:\s*btrfs", out) is not None, out)
     ok &= check("home has online discard", re.search(r"(LUKS Discard|Discard):\s*online=yes", out) is not None, out)
-    ok &= check("user is in wheel", re.search(r"Aux\. Groups:\s*wheel", out) is not None, out)
+    ok &= check("user is in wheel", re.search(r"Aux\. Groups:[^:]*\bwheel\b", out) is not None, out)
 
     rc, out = s.run(f"findmnt -no SOURCE,FSTYPE /home/{args.user}")
     ok &= check(f"/home/{args.user} is mounted from a homed LUKS device",
