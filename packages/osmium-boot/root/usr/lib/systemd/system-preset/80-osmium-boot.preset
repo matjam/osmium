@@ -1,0 +1,3 @@
+# osmium-boot's units, on by default.
+enable osmium-boot-update.path
+enable osmium-tpm-reseal.service

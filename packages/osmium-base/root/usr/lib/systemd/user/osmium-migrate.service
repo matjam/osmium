@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Osmium's pending user migrations
+Documentation=file:///usr/share/osmium/user-README
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/osmium migrate user
+
+[Install]
+WantedBy=default.target

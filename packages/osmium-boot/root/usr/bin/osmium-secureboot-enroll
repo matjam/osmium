@@ -1,0 +1,5 @@
+#!/bin/sh
+# Enrol this machine's Secure Boot keys (and Microsoft's) once the
+# firmware is in Setup Mode, and prepare the disk key so the next boot
+# still unlocks by itself.
+exec /usr/bin/osmium-boot enroll-keys "$@"

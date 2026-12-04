@@ -48,7 +48,7 @@ func TestPacmanConf(t *testing.T) {
 // [osmium] server is the local repository copy.
 func TestShippedMirrorlists(t *testing.T) {
 	read := func(name string) []string {
-		b, err := os.ReadFile("../../../packages/osmium-base/pacman.d/" + name)
+		b, err := os.ReadFile("../../../packages/osmium-base/root/etc/pacman.d/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}

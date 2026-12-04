@@ -1,0 +1,10 @@
+# Trust the Osmium packaging key, as archlinux-keyring does for Arch's.
+post_upgrade() {
+  if usr/bin/pacman-key -l >/dev/null 2>&1; then
+    usr/bin/pacman-key --populate osmium
+  fi
+}
+
+post_install() {
+  post_upgrade
+}

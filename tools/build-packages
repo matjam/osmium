@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Build Osmium's packages in a clean chroot and publish them, signed, as
+# the "osmium" pacman repository in out/repo/.
+#
+#   tools/build-packages [package...]
+#
+# Every package is built from the committed tree: the source is a
+# `git archive` of HEAD, and pkgver is r<commit count>.g<short hash>, so a
+# package always matches checked-in code. Uncommitted changes are not
+# built (a warning says so). A package whose file for this version is
+# already in out/repo is not rebuilt.
+#
+# The chroot (devtools' mkarchroot/makechrootpkg) lives in
+# work/packages/chroot and uses Osmium's Arch mirror list, not the host's.
+# Packages and the database are signed with the Osmium packaging key in
+# $OSMIUM_GNUPGHOME (default ~/.local/share/osmium/signing/gnupg); the key
+# never enters the repository, only its public half in
+# packages/osmium-keyring.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$repo/work/packages"
+out="$repo/out/repo"
+signing="${OSMIUM_SIGNING_DIR:-$HOME/.local/share/osmium/signing}"
+export GNUPGHOME="${OSMIUM_GNUPGHOME:-$signing/gnupg}"
+build_timeout="${OSMIUM_PACKAGE_TIMEOUT:-1800}"
+
+log() { printf '==> %s\n' "$*"; }
+die() { printf 'build-packages: %s\n' "$*" >&2; exit 1; }
+
+for tool in mkarchroot makechrootpkg arch-nspawn repo-add gpg git; do
+    command -v "$tool" >/dev/null || die "$tool not found (install devtools)"
+done
+[[ -f $signing/fingerprint ]] || die "no signing key: $signing/fingerprint is missing (see README)"
+key="$(<"$signing/fingerprint")"
+gpg --batch --list-secret-keys "$key" >/dev/null 2>&1 || die "secret key $key not in $GNUPGHOME"
+
+# The keyring package must carry this key.
+pub_fpr="$(gpg --batch --with-colons --import-options show-only --import "$repo/packages/osmium-keyring/osmium.gpg" 2>/dev/null |
+    awk -F: '/^fpr/ {print $10; exit}')"
+[[ $pub_fpr == "$key" ]] || die "packages/osmium-keyring/osmium.gpg holds $pub_fpr, not the signing key $key"
+grep -qx "$key:4:" "$repo/packages/osmium-keyring/osmium-trusted" || die "osmium-trusted does not trust $key"
+
+if [[ -n $(git -C "$repo" status --porcelain) ]]; then
+    printf 'build-packages: warning: uncommitted changes are not built (packages come from HEAD)\n' >&2
+fi
+ver="r$(git -C "$repo" rev-list --count HEAD).g$(git -C "$repo" rev-parse --short=7 HEAD)"
+log "Version $ver"
+
+mkdir -p "$work/src" "$out" "$repo/work/pkgcache"
+tarball="$work/src/osmium-$ver.tar.gz"
+[[ -f $tarball ]] || git -C "$repo" archive --format=tar.gz --prefix=osmium/ -o "$tarball" HEAD
+
+# Chroot configuration: devtools' extra repos with Osmium's mirrors and
+# the shared package cache.
+mirrors="$repo/packages/osmium-base/root/etc/pacman.d/osmium-arch-mirrorlist"
+conf="$work/pacman.conf"
+sed -e "s|^Include = /etc/pacman.d/mirrorlist|Include = $mirrors|" \
+    -e "s|^#CacheDir.*|CacheDir = $repo/work/pkgcache/|" \
+    /usr/share/devtools/pacman.conf.d/extra.conf > "$conf"
+grep -q "^CacheDir = $repo/work/pkgcache/" "$conf" || sed -i "/^\[options\]/a CacheDir = $repo/work/pkgcache/" "$conf"
+makepkg_conf="$work/makepkg.conf"
+cp /usr/share/devtools/makepkg.conf.d/x86_64.conf "$makepkg_conf"
+printf 'PACKAGER="Osmium <packaging@osmium.invalid>"\n' >> "$makepkg_conf"
+
+chroot="$work/chroot"
+if [[ ! -d $chroot/root ]]; then
+    log "Creating the build chroot"
+    mkdir -p "$chroot"
+    timeout "$build_timeout" mkarchroot -C "$conf" -M "$makepkg_conf" "$chroot/root" base-devel
+else
+    log "Updating the build chroot"
+    timeout "$build_timeout" arch-nspawn -C "$conf" -M "$makepkg_conf" "$chroot/root" pacman -Syu --noconfirm
+fi
+
+if (( $# )); then
+    pkgs=("$@")
+else
+    pkgs=()
+    for d in "$repo"/packages/*/; do pkgs+=("$(basename "$d")"); done
+fi
+
+built=()
+for name in "${pkgs[@]}"; do
+    src="$repo/packages/$name"
+    [[ -f $src/PKGBUILD ]] || die "no package $name"
+    stage="$work/build/$name"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    cp "$src/PKGBUILD" "$stage/"
+    cp "$src"/*.install "$stage/" 2>/dev/null || true
+    sed -i "s/^pkgver=.*/pkgver=$ver/" "$stage/PKGBUILD"
+    cp "$tarball" "$stage/osmium-$ver.tar.gz"
+
+    mapfile -t files < <(cd "$stage" && makepkg --config "$makepkg_conf" --packagelist)
+    have=1
+    for f in "${files[@]}"; do [[ -f $out/$(basename "$f") ]] || have=0; done
+    if (( have )); then
+        log "$name $ver is already in the repository"
+        continue
+    fi
+
+    log "Building $name $ver"
+    (cd "$stage" && PKGDEST="$stage" timeout "$build_timeout" makechrootpkg -c -r "$chroot")
+    for f in "${files[@]}"; do
+        pkg="$stage/$(basename "$f")"
+        [[ -f $pkg ]] || die "$name: makechrootpkg did not produce $(basename "$f")"
+        gpg --batch --yes --detach-sign --no-armor --local-user "$key" --output "$pkg.sig" "$pkg"
+        mv "$pkg" "$pkg.sig" "$out/"
+        built+=("$out/$(basename "$f")")
+    done
+done
+
+if (( ${#built[@]} )); then
+    log "Adding ${#built[@]} package(s) to the osmium repository"
+    # -R drops the files of the versions replaced; -v checks each
+    # package's signature; -s signs the database.
+    repo-add -R -v -s -k "$key" "$out/osmium.db.tar.gz" "${built[@]}"
+fi
+[[ -f $out/osmium.db.tar.gz ]] || die "no repository database"
+log "Repository: $out"
+ls -l "$out"

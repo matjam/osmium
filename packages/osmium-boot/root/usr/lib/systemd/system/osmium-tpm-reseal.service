@@ -1,0 +1,12 @@
+[Unit]
+Description=Seal the disk key to the TPM with Secure Boot on (PCR 7)
+ConditionPathExists=/var/lib/osmium/tpm-reseal-pending
+After=local-fs.target tpm2.target
+Wants=tpm2.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/osmium-boot reseal-tpm
+
+[Install]
+WantedBy=multi-user.target

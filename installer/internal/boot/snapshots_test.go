@@ -83,7 +83,7 @@ func TestLoadBootConfig(t *testing.T) {
 }
 
 func TestShippedBootConfigIsTheDefault(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "osmium-boot", "boot.conf"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "packages", "osmium-boot", "root", "usr", "share", "osmium", "boot.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}

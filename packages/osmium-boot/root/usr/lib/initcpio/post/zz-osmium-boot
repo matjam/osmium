@@ -1,0 +1,8 @@
+#!/bin/sh
+# mkinitcpio runs this after building an initramfs: refresh limine.conf's
+# hashes and snapshot entries, re-enrol and re-sign Limine.
+#
+# The name sorts after sbctl's post hook, which signs the kernel on the
+# ESP in place: this runs last, so the hash it records is of the final
+# file. (The signature is harmless; Limine checks the kernel by hash.)
+exec /usr/bin/osmium-boot update

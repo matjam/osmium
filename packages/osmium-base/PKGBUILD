@@ -1,0 +1,53 @@
+# Built by tools/build-packages, which sets pkgver from git and supplies
+# the source tarball (git archive of the commit being built).
+pkgname=osmium-base
+pkgver=0
+pkgrel=1
+pkgdesc='Osmium base system: the package set and the configuration every Osmium machine shares'
+arch=(x86_64)
+license=('LicenseRef-Osmium')
+depends=(
+  base linux linux-firmware amd-ucode intel-ucode
+  btrfs-progs cryptsetup dosfstools tpm2-tss
+  snapper snap-pac
+  networkmanager sudo zram-generator
+  man-db nano less
+  osmium-keyring osmium-boot
+)
+makedepends=(go)
+backup=(
+  etc/pacman.d/osmium-mirrorlist
+  etc/pacman.d/osmium-arch-mirrorlist
+)
+source=("osmium-${pkgver}.tar.gz")
+sha256sums=(SKIP)
+
+prepare() {
+  cd osmium/installer
+  export GOPATH="$srcdir/gopath" GOFLAGS=-modcacherw
+  go mod download
+}
+
+build() {
+  cd osmium/installer
+  export GOPATH="$srcdir/gopath" GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
+  export CGO_ENABLED=0
+  go build -ldflags '-s -w' -o osmium ./cmd/osmium
+}
+
+check() {
+  cd osmium/installer
+  export GOPATH="$srcdir/gopath" GOFLAGS='-trimpath -mod=readonly -modcacherw'
+  go test ./internal/migrate ./internal/plan
+}
+
+package() {
+  cd osmium
+  cp -a --no-preserve=ownership packages/osmium-base/root/. "$pkgdir"/
+  install -Dm755 installer/osmium "$pkgdir"/usr/bin/osmium
+  # sudo reads sudoers.d only when it and its files are not world-readable.
+  chmod 750 "$pkgdir"/etc/sudoers.d
+  chmod 440 "$pkgdir"/etc/sudoers.d/10-osmium-wheel
+  # Where the installer puts the local copy of the Osmium repository.
+  install -dm755 "$pkgdir"/var/lib/osmium
+}

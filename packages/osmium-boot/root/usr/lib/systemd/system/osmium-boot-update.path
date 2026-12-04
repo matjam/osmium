@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch limine.conf for changes
+
+[Path]
+PathChanged=/boot/limine.conf
+Unit=osmium-boot-update.service
+
+[Install]
+WantedBy=paths.target

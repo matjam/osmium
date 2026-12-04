@@ -1,0 +1,11 @@
+# Run new system migrations once the packages shipping them are in place.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/share/osmium/migrations/system/*
+
+[Action]
+Description = Running Osmium system migrations...
+When = PostTransaction
+Exec = /usr/bin/osmium migrate system

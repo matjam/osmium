@@ -1,0 +1,14 @@
+# After every transaction (and after snap-pac's post snapshot, which sorts
+# before this): regenerate the snapshot boot entries, rehash limine.conf,
+# re-enrol and re-sign Limine. Also covers a new Limine binary.
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = *
+
+[Action]
+Description = Updating Limine snapshot entries, hashes and signatures...
+When = PostTransaction
+Exec = /usr/bin/osmium-boot update

@@ -1,0 +1,17 @@
+# Built by tools/build-packages, which sets pkgver from git and supplies
+# the source tarball (git archive of the commit being built).
+pkgname=osmium-keyring
+pkgver=0
+pkgrel=1
+pkgdesc='Osmium packaging key, trusted by pacman'
+arch=(any)
+license=('LicenseRef-Osmium')
+depends=(pacman)
+install=osmium-keyring.install
+source=("osmium-${pkgver}.tar.gz")
+sha256sums=(SKIP)
+
+package() {
+  cd osmium/packages/osmium-keyring
+  install -Dm644 osmium.gpg osmium-trusted osmium-revoked -t "$pkgdir"/usr/share/pacman/keyrings/
+}

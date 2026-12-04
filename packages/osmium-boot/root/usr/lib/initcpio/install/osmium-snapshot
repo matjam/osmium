@@ -1,0 +1,16 @@
+#!/bin/bash
+# Lets a read-only snapper snapshot boot: osmium-boot's snapshot entries
+# pass systemd.volatile=overlay, and systemd-volatile-root then lays a
+# tmpfs overlay over the snapshot before switching root.
+
+build() {
+    add_module overlay
+    add_systemd_unit systemd-volatile-root.service
+}
+
+help() {
+    cat <<HELPEOF
+Adds systemd-volatile-root and overlayfs, so Osmium's snapshot boot
+entries (systemd.volatile=overlay) can boot a read-only snapshot.
+HELPEOF
+}

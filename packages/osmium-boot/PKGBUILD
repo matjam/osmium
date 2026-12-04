@@ -1,0 +1,38 @@
+# Built by tools/build-packages, which sets pkgver from git and supplies
+# the source tarball (git archive of the commit being built).
+pkgname=osmium-boot
+pkgver=0
+pkgrel=1
+pkgdesc='Osmium boot chain: Limine with Secure Boot, snapshot entries, TPM reseal'
+arch=(x86_64)
+license=('LicenseRef-Osmium')
+depends=(limine sbctl efibootmgr systemd mkinitcpio tpm2-tss)
+makedepends=(go)
+optdepends=('snapper: boot entries for snapshots')
+source=("osmium-${pkgver}.tar.gz")
+sha256sums=(SKIP)
+
+prepare() {
+  cd osmium/installer
+  export GOPATH="$srcdir/gopath" GOFLAGS=-modcacherw
+  go mod download
+}
+
+build() {
+  cd osmium/installer
+  export GOPATH="$srcdir/gopath" GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
+  export CGO_ENABLED=0
+  go build -ldflags '-s -w' -o osmium-boot ./cmd/osmium-boot
+}
+
+check() {
+  cd osmium/installer
+  export GOPATH="$srcdir/gopath" GOFLAGS='-trimpath -mod=readonly -modcacherw'
+  go test ./internal/boot
+}
+
+package() {
+  cd osmium
+  cp -a --no-preserve=ownership packages/osmium-boot/root/. "$pkgdir"/
+  install -Dm755 installer/osmium-boot "$pkgdir"/usr/bin/osmium-boot
+}

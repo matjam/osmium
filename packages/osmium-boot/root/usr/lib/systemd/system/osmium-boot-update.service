@@ -1,0 +1,7 @@
+[Unit]
+Description=Update Limine snapshot entries, hashes, enrolled config and signatures
+RequiresMountsFor=/boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/osmium-boot update

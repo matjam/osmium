@@ -178,7 +178,8 @@ func TestExecRealScripts(t *testing.T) {
 // time (after deleting the state) must leave the files as the first run
 // did, and must not overwrite a file the user changed.
 func TestShippedMigrations(t *testing.T) {
-	repo := filepath.Join("..", "..", "..", "packages", "osmium-base", "migrations")
+	pkgs := filepath.Join("..", "..", "..", "packages")
+	repo := filepath.Join(pkgs, "osmium-base", "root", "usr", "share", "osmium", "migrations")
 	for _, kind := range []string{"system", "user"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := filepath.Join(repo, kind)
@@ -190,10 +191,9 @@ func TestShippedMigrations(t *testing.T) {
 			// Defaults the migrations copy from, as osmium-base installs them.
 			share := filepath.Join(root, "usr/share/osmium")
 			os.MkdirAll(share, 0o755)
-			pkgs := filepath.Join(repo, "..", "..")
 			for f, src := range map[string]string{
-				"boot.conf":   filepath.Join(pkgs, "osmium-boot", "boot.conf"),
-				"user-README": filepath.Join(pkgs, "osmium-base", "share", "user-README"),
+				"boot.conf":   filepath.Join(pkgs, "osmium-boot", "root", "usr", "share", "osmium", "boot.conf"),
+				"user-README": filepath.Join(pkgs, "osmium-base", "root", "usr", "share", "osmium", "user-README"),
 			} {
 				b, err := os.ReadFile(src)
 				if err != nil {

@@ -1,0 +1,2 @@
+# Osmium's per-user services ("systemctl --global preset-all").
+enable osmium-migrate.service
