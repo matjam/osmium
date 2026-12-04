@@ -1,0 +1,10 @@
+[Unit]
+Description=Give DMS its copy of adw-gtk3 to colour (what "Apply GTK colors" does)
+Before=dms.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/osmium/dms-gtk-theme
+
+[Install]
+WantedBy=default.target

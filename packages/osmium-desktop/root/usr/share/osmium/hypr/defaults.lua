@@ -18,6 +18,7 @@ hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 -- Qt follows the DMS colours through qt6ct (~/.config/qt6ct).
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
+hl.env("QT_QPA_PLATFORMTHEME_QT6", "qt6ct")
 hl.env("QT_QPA_PLATFORM", "wayland;xcb")
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
@@ -25,10 +26,14 @@ hl.env("SDL_VIDEODRIVER", "wayland,x11")
 -- Programs that open a terminal (DMS, desktop files with Terminal=true).
 hl.env("TERMINAL", "ghostty")
 
+-- Gaps, border, rounding and resize_on_border match what DMS writes to
+-- ~/.config/hypr/dms/layout.lua from its own settings (its corner radius,
+-- 16 by default), which loads after this file and wins; these hold until
+-- DMS first runs.
 hl.config({
 	general = {
 		gaps_in = 4,
-		gaps_out = 8,
+		gaps_out = 4,
 		border_size = 2,
 		-- Tiling by default; Super+Alt+Space switches to master/stack.
 		layout = "dwindle",
@@ -40,7 +45,7 @@ hl.config({
 	},
 
 	decoration = {
-		rounding = 10,
+		rounding = 16,
 		active_opacity = 1.0,
 		inactive_opacity = 1.0,
 		shadow = {

@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish the DMS theme to the login screen when it changes
+
+[Path]
+PathChanged=%h/.config/dms/settings.json
+PathChanged=%h/.local/state/dms/session.json
+PathChanged=%h/.cache/dms/dms-colors.json
+
+[Install]
+WantedBy=default.target

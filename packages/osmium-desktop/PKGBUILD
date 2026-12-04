@@ -25,6 +25,7 @@ depends=(
 
   # Login: greetd with DMS's greeter (dux-greeter, built into [osmium])
   greetd dux-greeter
+  jq  # /usr/lib/osmium/greeter-profile
 
   # Audio, Bluetooth, secrets, user directories
   pipewire wireplumber pipewire-pulse pipewire-alsa pipewire-jack

@@ -1,0 +1,50 @@
+#!/bin/sh
+# Osmium (osmium-desktop): publish this account's DMS theme to the login
+# screen, so the greeter shows the user's wallpaper and its matugen palette
+# once they have logged in once. Runs as the user whenever DMS's settings,
+# session (wallpaper) or colours change (osmium-greeter-profile.path).
+#
+# dms-greeter reads a per-user slot, /var/cache/dms-greeter/users/<user>/,
+# for the last user. "dms-greeter sync --profile" would fill it with links
+# into the home, which a homed home (locked once its owner logs out) cannot
+# serve, so this writes the snapshot form of the slot instead: copies of
+# settings.json, session.json (its wallpaper copied in when it lives in the
+# home) and colors.json. The slot is writable because
+# osmium-greeter-members.service puts people in the greeter group.
+set -eu
+slots=/var/cache/dms-greeter/users
+[ -w "$slots" ] || exit 0
+
+user="$(id -un)"
+slot="$slots/$user"
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/dms/settings.json"
+session="${XDG_STATE_HOME:-$HOME/.local/state}/dms/session.json"
+colors="${XDG_CACHE_HOME:-$HOME/.cache}/dms/dms-colors.json"
+[ -f "$session" ] && [ -f "$colors" ] || exit 0
+
+umask 027
+mkdir -p "$slot"
+tmp="$(mktemp -d "$slot/.new.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+if [ -f "$settings" ]; then cp "$settings" "$tmp/settings.json"; else echo '{}' > "$tmp/settings.json"; fi
+cp "$colors" "$tmp/colors.json"
+
+wallpaper="$(jq -r '.wallpaperPath // empty' "$session")"
+case "$wallpaper" in
+    "$HOME"/*)
+        if [ -f "$wallpaper" ]; then
+            ext="${wallpaper##*.}"
+            cp "$wallpaper" "$tmp/wallpaper.$ext"
+            jq --arg p "$slot/wallpaper.$ext" '.wallpaperPath = $p' "$session" > "$tmp/session.json"
+        else
+            jq '.wallpaperPath = ""' "$session" > "$tmp/session.json"
+        fi
+        ;;
+    *) cp "$session" "$tmp/session.json" ;;
+esac
+
+chmod -R g+rX "$tmp"
+for f in "$tmp"/*; do
+    mv -f "$f" "$slot/"
+done

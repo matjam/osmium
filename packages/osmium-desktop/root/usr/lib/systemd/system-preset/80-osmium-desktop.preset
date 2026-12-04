@@ -5,3 +5,4 @@
 enable greetd.service
 enable bluetooth.service
 enable power-profiles-daemon.service
+enable osmium-greeter-members.service

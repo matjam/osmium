@@ -1,0 +1,17 @@
+#!/bin/sh
+# Osmium (osmium-desktop): put every person's account in the greeter group,
+# at boot, so each can publish their DMS theme (palette and wallpaper) to
+# the login screen (osmium-greeter-profile.service, as the user).
+#
+# The membership is a systemd userdb drop-in in /run/userdb, which works
+# for homed accounts too (their records live in the home itself) and
+# leaves nothing in /etc. Accounts are the homed ones plus ordinary users
+# in the regular UID range.
+set -eu
+mkdir -p /run/userdb
+{
+    homectl list --no-legend 2>/dev/null | awk '{print $1}'
+    getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1}'
+} | sort -u | while read -r user; do
+    [ -n "$user" ] && : > "/run/userdb/$user:greeter.membership"
+done
