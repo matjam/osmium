@@ -18,4 +18,5 @@ file_permissions=(
   ["/root"]="0:0:750"
   ["/usr/local/bin/osmium-install"]="0:0:755"
   ["/usr/local/bin/osmium-autoinstall"]="0:0:755"
+  ["/usr/local/bin/osmium-console"]="0:0:755"
 )

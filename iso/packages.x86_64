@@ -25,6 +25,11 @@ tpm2-tools
 util-linux
 pciutils
 usbutils
+# Installer console: kmscon with a Nerd Font; Terminus for the Linux console
+kmscon
+fontconfig
+ttf-hack-nerd
+terminus-font
 # Networking
 iproute2
 iputils

@@ -1,24 +1,29 @@
 // Package tui is the interactive installer: it asks for the disk, hostname,
 // timezone and keymap, confirms the erase in words, runs the install and
 // shows the recovery key once.
+//
+// The screens live in screen_*.go; theme.go, frame.go, layout.go and
+// readout.go draw the chrome around them; intro.go and anim.go animate.
 package tui
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/list"
-	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/matjam/osmium/installer/internal/answers"
 	"github.com/matjam/osmium/installer/internal/disk"
 	"github.com/matjam/osmium/installer/internal/install"
+	"github.com/matjam/osmium/installer/internal/sysinfo"
 )
 
 // InstallFunc performs the install, reporting each step through progress.
@@ -33,6 +38,26 @@ type Config struct {
 	// what will happen to the disk.
 	Encrypt bool
 	Install InstallFunc
+
+	// Version is shown in the header.
+	Version string
+	// Log, if set, receives the install log; the progress screen shows
+	// its tail.
+	Log *LogFeed
+	// SysInfo reads the system readout. Nil means the real system.
+	SysInfo func(context.Context) sysinfo.Info
+	// Load samples CPU and memory use for the readout. Nil means the
+	// real system.
+	Load func() sysinfo.Load
+	// NoAnim turns animations off.
+	NoAnim bool
+	// Palette names the starting palette ("grid" if empty or unknown).
+	Palette string
+	// PaletteFile, if set, remembers the chosen palette across restarts
+	// of the installer in this boot.
+	PaletteFile string
+	// Demo marks the session as a demonstration in the header.
+	Demo bool
 }
 
 // Outcome is how the session ended.
@@ -49,8 +74,24 @@ var ErrCancelled = errors.New("installation cancelled")
 
 // Run shows the installer until the user finishes or quits.
 func Run(ctx context.Context, cfg Config) (Outcome, error) {
+	vt := os.Getenv("TERM") == "linux"
+	profile := colorprofile.Detect(os.Stdout, os.Environ())
+	if cfg.PaletteFile != "" {
+		if b, err := os.ReadFile(cfg.PaletteFile); err == nil {
+			cfg.Palette = strings.TrimSpace(string(b))
+		}
+	}
 	m := newModel(ctx, cfg)
+	m.vt = vt
+	m.applyTheme(profile)
+	// The Linux console redraws slowly; skip the intro there.
+	if vt {
+		m.intro.active = false
+	}
 	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	if vt {
+		fmt.Print(VTResetSeq)
+	}
 	if err != nil {
 		return Outcome{}, fmt.Errorf("run TUI: %w", err)
 	}
@@ -82,48 +123,47 @@ type model struct {
 	keymaps  list.Model
 	hostname textinput.Model
 	confirm  textinput.Model
-	spin     spinner.Model
 
-	problem  string   // inline error on the current screen
-	steps    []string // install progress so far
+	problem  string // inline error on the current screen
 	progress chan string
+	run      *installRun
 	result   install.Result
 	err      error
 	outcome  Outcome
 	width    int
 	height   int
-}
 
-type item struct{ title, desc, value string }
-
-func (i item) Title() string       { return i.title }
-func (i item) Description() string { return i.desc }
-func (i item) FilterValue() string { return i.title }
-
-func newList(title string, items []list.Item, showDesc bool) list.Model {
-	d := list.NewDefaultDelegate()
-	d.ShowDescription = showDesc
-	if !showDesc {
-		d.SetSpacing(0)
-	}
-	l := list.New(items, d, 80, 20)
-	l.Title = title
-	l.SetShowHelp(true)
-	// Ctrl+C is the one way out; q is too easy to hit by accident.
-	l.DisableQuitKeybindings()
-	return l
+	// Presentation.
+	theme   *Theme // shared with the list delegates; replaced in place
+	palette int
+	profile colorprofile.Profile
+	vt      bool
+	now     func() time.Time
+	clock   time.Time
+	info    *sysinfo.Info
+	infoAt  time.Time // when the readout started typing in
+	load    loadHistory
+	intro   intro
+	anim    anim
+	stageAt time.Time // when the current screen appeared
 }
 
 func newModel(ctx context.Context, cfg Config) model {
+	theme := NewTheme(paletteIndex(cfg.Palette), colorprofile.TrueColor, false)
+
 	var diskItems []list.Item
 	for _, c := range cfg.Candidates {
-		desc := "erase this disk and install Osmium"
-		if c.Problem != nil {
-			desc = "cannot use: " + c.Problem.Error()
+		it := item{title: c.Disk.Path + "  " + c.Disk.Model, value: c.Disk.Path}
+		if c.Disk.Model == "" {
+			it.title = c.Disk.Path
 		}
-		diskItems = append(diskItems, item{title: c.Disk.Describe(), desc: desc, value: c.Disk.Path})
+		it.desc = diskSummary(c.Disk)
+		if c.Problem != nil {
+			it.desc, it.blocked = "cannot use: "+c.Problem.Error(), true
+		}
+		diskItems = append(diskItems, it)
 	}
-	disks := newList("Install Osmium on which disk? (Ctrl+C quits)", diskItems, true)
+	disks := newList(theme, diskItems, true)
 	disks.SetFilteringEnabled(false)
 	if i := slices.IndexFunc(cfg.Candidates, func(c disk.Candidate) bool { return c.Problem == nil }); i >= 0 {
 		disks.Select(i)
@@ -136,34 +176,92 @@ func newModel(ctx context.Context, cfg Config) model {
 		}
 		return out
 	}
-	zones := newList("Timezone (type / to search)", toItems(cfg.Timezones), false)
+	zones := newList(theme, toItems(cfg.Timezones), false)
 	if i := slices.Index(cfg.Timezones, "UTC"); i >= 0 {
 		zones.Select(i)
 	}
-	keymaps := newList("Console keymap (type / to search)", toItems(cfg.Keymaps), false)
+	keymaps := newList(theme, toItems(cfg.Keymaps), false)
 	if i := slices.Index(cfg.Keymaps, "us"); i >= 0 {
 		keymaps.Select(i)
+	}
+	for _, l := range []*list.Model{&zones, &keymaps} {
+		l.SetShowTitle(true)
+		l.Title = "/ to search"
 	}
 
 	host := textinput.New()
 	host.Placeholder = "osmium"
 	host.CharLimit = 63
-	host.Prompt = "Hostname: "
+	host.Prompt = ""
 
 	conf := textinput.New()
-	conf.Prompt = "Type erase to continue: "
+	conf.Prompt = ""
 	conf.CharLimit = 16
 
-	sp := spinner.New()
-	sp.Spinner = spinner.Line
-
-	return model{
+	m := model{
 		ctx: ctx, cfg: cfg, disks: disks, zones: zones, keymaps: keymaps,
-		hostname: host, confirm: conf, spin: sp, width: 80, height: 24,
+		hostname: host, confirm: conf, width: 80, height: 24,
+		theme: theme, palette: paletteIndex(cfg.Palette), profile: colorprofile.TrueColor,
+		now: time.Now,
+	}
+	m.intro.active = !cfg.NoAnim
+	m.restyle()
+	return m
+}
+
+// diskSummary is the second line of a disk in the list.
+func diskSummary(d disk.Disk) string {
+	parts := []string{disk.HumanSize(d.Size)}
+	if d.Transport != "" {
+		parts = append(parts, d.Transport)
+	}
+	switch n := len(d.Children); n {
+	case 0:
+		parts = append(parts, "empty")
+	case 1:
+		parts = append(parts, "1 partition")
+	default:
+		parts = append(parts, fmt.Sprintf("%d partitions", n))
+	}
+	if d.Removable {
+		parts = append(parts, "removable")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// applyTheme rebuilds the theme for the current palette and profile.
+func (m *model) applyTheme(p colorprofile.Profile) {
+	m.profile = p
+	*m.theme = *NewTheme(m.palette, p, m.vt)
+	m.restyle()
+}
+
+// restyle pushes the theme into the bubbles components.
+func (m *model) restyle() {
+	t := m.theme
+	for _, l := range []*list.Model{&m.disks, &m.zones, &m.keymaps} {
+		styleList(l, t)
+		l.Styles.Title = t.Faint
+	}
+	for _, in := range []*textinput.Model{&m.hostname, &m.confirm} {
+		s := in.Styles()
+		s.Focused.Text, s.Blurred.Text = t.Bright, t.Text
+		s.Focused.Placeholder, s.Blurred.Placeholder = t.Faint, t.Faint
+		s.Cursor.Color = t.C.Accent
+		in.SetStyles(s)
 	}
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.readInfo(), clockTick(), m.sampleLoad()}
+	if m.vt {
+		cmds = append(cmds, tea.Raw(m.theme.VTPaletteSeq()))
+	}
+	if m.intro.active {
+		cmds = append(cmds, func() tea.Msg { return introStartMsg{} })
+	}
+	return tea.Batch(cmds...)
+}
 
 type progressMsg string
 
@@ -172,25 +270,94 @@ type doneMsg struct {
 	err error
 }
 
+type infoMsg sysinfo.Info
+
+type loadMsg sysinfo.Load
+
+func (m model) sampleLoad() tea.Cmd {
+	read := m.cfg.Load
+	if read == nil {
+		read = func() sysinfo.Load { return sysinfo.ReadLoad(sysinfo.SystemPaths) }
+	}
+	return func() tea.Msg { return loadMsg(read()) }
+}
+
+// loadHistory keeps the recent CPU use for the readout's sparkline.
+type loadHistory struct {
+	cpu       [48]float64
+	next, n   int
+	last, mem float64
+	prev      sysinfo.Load
+	have      bool
+}
+
+func (h *loadHistory) add(l sysinfo.Load) {
+	h.mem = l.MemFraction()
+	if h.have {
+		h.last = l.CPUFraction(h.prev)
+		h.cpu[h.next] = h.last
+		h.next = (h.next + 1) % len(h.cpu)
+		h.n = min(h.n+1, len(h.cpu))
+	}
+	h.prev, h.have = l, true
+}
+
+func (m model) readInfo() tea.Cmd {
+	read := m.cfg.SysInfo
+	if read == nil {
+		read = func(ctx context.Context) sysinfo.Info { return sysinfo.Read(ctx, sysinfo.SystemPaths) }
+	}
+	ctx := m.ctx
+	return func() tea.Msg { return infoMsg(read(ctx)) }
+}
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		h := max(msg.Height-4, 5)
-		m.disks.SetSize(msg.Width, h)
-		m.zones.SetSize(msg.Width, h)
-		m.keymaps.SetSize(msg.Width, h)
+		m.layoutLists()
 		return m, nil
+	case tea.ColorProfileMsg:
+		m.applyTheme(msg.Profile)
+		return m, nil
+	case clockMsg:
+		m.clock = time.Time(msg)
+		return m, tea.Batch(clockTick(), m.sampleLoad())
+	case loadMsg:
+		m.load.add(sysinfo.Load(msg))
+		return m, nil
+	case infoMsg:
+		info := sysinfo.Info(msg)
+		m.info = &info
+		m.infoAt = m.now()
+		return m, m.kick()
+	case introStartMsg:
+		m.intro.start = m.now()
+		return m, m.kick()
+	case tickMsg:
+		return m.onTick()
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" && m.stage != stageInstalling {
 			m.outcome.Err = ErrCancelled
 			return m, tea.Quit
 		}
+		if m.intro.active {
+			// Any key skips the intro and is not passed on.
+			m.intro.active = false
+			m.enterStage(m.stage)
+			return m, m.kick()
+		}
+		// F2, or Ctrl+T where F2 does not arrive (the Linux console
+		// sends F2 in a form the input reader does not know).
+		if k := msg.String(); k == "f2" || k == "ctrl+t" {
+			return m.switchPalette()
+		}
 	case progressMsg:
-		m.steps = append(m.steps, string(msg))
-		return m, waitProgress(m.progress)
+		m.run.step(string(msg), m.now())
+		return m, tea.Batch(waitProgress(m.progress), m.kick())
 	case doneMsg:
 		m.result, m.err = msg.res, msg.err
+		m.run.finish(msg.err, m.now())
 		if msg.err != nil {
 			m.stage = stageFailed
 			m.outcome.Err = msg.err
@@ -198,11 +365,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stage = stageDone
 			m.outcome.Installed = true
 		}
+		m.enterStage(m.stage)
+		return m, m.kick()
+	}
+	if m.intro.active {
 		return m, nil
-	case spinner.TickMsg:
-		var cmd tea.Cmd
-		m.spin, cmd = m.spin.Update(msg)
-		return m, cmd
 	}
 
 	switch m.stage {
@@ -230,105 +397,33 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// switchPalette moves to the next palette and remembers it.
+func (m model) switchPalette() (tea.Model, tea.Cmd) {
+	m.palette = (m.palette + 1) % len(Palettes)
+	m.applyTheme(m.profile)
+	if m.cfg.PaletteFile != "" {
+		_ = os.WriteFile(m.cfg.PaletteFile, []byte(m.theme.Palette.Name+"\n"), 0o644)
+	}
+	m.stageAt = m.now() // re-run the title decode as a flourish
+	var cmds []tea.Cmd
+	if m.vt {
+		// The framebuffer console does not repaint cells already drawn
+		// when its palette changes, so clear and redraw everything.
+		cmds = append(cmds, tea.Sequence(tea.Raw(m.theme.VTPaletteSeq()), tea.ClearScreen))
+	}
+	cmds = append(cmds, m.kick())
+	return m, tea.Batch(cmds...)
+}
+
+// enterStage records when a screen appeared, for its title animation.
+func (m *model) enterStage(s stage) {
+	m.stage = s
+	m.stageAt = m.now()
+}
+
 func isKey(msg tea.Msg, keys ...string) bool {
 	k, ok := msg.(tea.KeyPressMsg)
 	return ok && slices.Contains(keys, k.String())
-}
-
-func (m model) updateDisk(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if isKey(msg, "enter") {
-		i := m.disks.Index()
-		if i < 0 || i >= len(m.cfg.Candidates) {
-			return m, nil
-		}
-		c := m.cfg.Candidates[i]
-		if c.Problem != nil {
-			m.problem = fmt.Sprintf("%s cannot be used: %v", c.Disk.Path, c.Problem)
-			return m, nil
-		}
-		m.chosen = c.Disk
-		m.answers.Disk = c.Disk.Path
-		m.problem = ""
-		m.stage = stageHostname
-		return m, m.hostname.Focus()
-	}
-	var cmd tea.Cmd
-	m.disks, cmd = m.disks.Update(msg)
-	return m, cmd
-}
-
-func (m model) updateHostname(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch {
-	case isKey(msg, "esc"):
-		m.stage = stageDisk
-		m.problem = ""
-		return m, nil
-	case isKey(msg, "enter"):
-		h := strings.TrimSpace(m.hostname.Value())
-		if h == "" {
-			h = m.hostname.Placeholder
-		}
-		if !answers.ValidHostname(h) {
-			m.problem = "Use lowercase letters, digits and hyphens (not at the start or end), at most 63."
-			return m, nil
-		}
-		m.answers.Hostname = h
-		m.problem = ""
-		m.stage = stageTimezone
-		return m, nil
-	}
-	var cmd tea.Cmd
-	m.hostname, cmd = m.hostname.Update(msg)
-	return m, cmd
-}
-
-// updatePick has a pointer receiver: l and set refer to the caller's model.
-func (m *model) updatePick(msg tea.Msg, l *list.Model, set func(string), next stage) (tea.Model, tea.Cmd) {
-	if !l.SettingFilter() {
-		switch {
-		case isKey(msg, "esc") && l.FilterState() == list.Unfiltered:
-			m.stage--
-			if m.stage == stageHostname {
-				return *m, m.hostname.Focus()
-			}
-			return *m, nil
-		case isKey(msg, "enter"):
-			if it, ok := l.SelectedItem().(item); ok {
-				set(it.value)
-				m.stage = next
-				if next == stageConfirm {
-					m.confirm.SetValue("")
-					return *m, m.confirm.Focus()
-				}
-			}
-			return *m, nil
-		}
-	}
-	var cmd tea.Cmd
-	*l, cmd = l.Update(msg)
-	return *m, cmd
-}
-
-func (m model) updateConfirm(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch {
-	case isKey(msg, "esc"):
-		m.stage = stageKeymap
-		m.problem = ""
-		return m, nil
-	case isKey(msg, "enter"):
-		if strings.TrimSpace(strings.ToLower(m.confirm.Value())) != "erase" {
-			m.problem = "Type the word erase to continue, or press Esc to go back."
-			return m, nil
-		}
-		m.answers.ConfirmErase = m.answers.Disk
-		m.problem = ""
-		m.stage = stageInstalling
-		m.progress = make(chan string, 16)
-		return m, tea.Batch(m.spin.Tick, startInstall(m.ctx, m.cfg.Install, m.answers, m.progress), waitProgress(m.progress))
-	}
-	var cmd tea.Cmd
-	m.confirm, cmd = m.confirm.Update(msg)
-	return m, cmd
 }
 
 func startInstall(ctx context.Context, fn InstallFunc, a answers.Answers, ch chan string) tea.Cmd {
@@ -349,93 +444,12 @@ func waitProgress(ch chan string) tea.Cmd {
 	}
 }
 
-var (
-	titleStyle = lipgloss.NewStyle().Bold(true)
-	warnStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("1"))
-	okStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	keyStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("3"))
-	dimStyle   = lipgloss.NewStyle().Faint(true)
-)
-
 func (m model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.WindowTitle = "OSMIUM // INSTALLER"
+	if !m.theme.ANSI {
+		v.BackgroundColor = m.theme.C.Bg
+	}
 	return v
-}
-
-func (m model) render() string {
-	var b strings.Builder
-	switch m.stage {
-	case stageDisk:
-		b.WriteString(m.disks.View())
-	case stageHostname:
-		b.WriteString(titleStyle.Render("Name this computer") + "\n\n")
-		b.WriteString(m.hostname.View() + "\n\n")
-		b.WriteString(dimStyle.Render("Enter to continue, Esc to go back"))
-	case stageTimezone:
-		b.WriteString(m.zones.View())
-	case stageKeymap:
-		b.WriteString(m.keymaps.View())
-	case stageConfirm:
-		b.WriteString(m.renderConfirm())
-	case stageInstalling:
-		b.WriteString(titleStyle.Render("Installing Osmium on "+m.answers.Disk) + "\n\n")
-		for i, s := range m.steps {
-			if i == len(m.steps)-1 {
-				b.WriteString(m.spin.View() + " " + s + "\n")
-			} else {
-				b.WriteString(okStyle.Render("✓") + " " + s + "\n")
-			}
-		}
-	case stageDone:
-		b.WriteString(m.renderDone())
-	case stageFailed:
-		b.WriteString(warnStyle.Render("The installation failed.") + "\n\n")
-		fmt.Fprintf(&b, "%v\n\n", m.err)
-		b.WriteString("The full log is in /var/log/osmium-install.log.\n\n")
-		b.WriteString(dimStyle.Render("Press q to exit to a shell."))
-	}
-	if m.problem != "" {
-		b.WriteString("\n\n" + warnStyle.Render(m.problem))
-	}
-	return b.String()
-}
-
-func (m model) renderConfirm() string {
-	var b strings.Builder
-	b.WriteString(warnStyle.Render("Everything on this disk will be erased:") + "\n\n")
-	fmt.Fprintf(&b, "  %s\n\n", m.chosen.Describe())
-	b.WriteString("It currently holds:\n")
-	for _, line := range m.chosen.Contents() {
-		fmt.Fprintf(&b, "  • %s\n", line)
-	}
-	b.WriteString("\nAll of it will be permanently destroyed. It cannot be recovered.\n\n")
-	b.WriteString("Osmium will be installed with:\n")
-	fmt.Fprintf(&b, "  hostname  %s\n  timezone  %s\n  keymap    %s\n\n", m.answers.Hostname, m.answers.Timezone, m.answers.Keymap)
-	if m.cfg.Encrypt {
-		b.WriteString("A TPM2 chip was found: the system disk will be encrypted and unlocked\n")
-		b.WriteString("automatically at boot. You will be shown a recovery key once; write it down.\n\n")
-	} else {
-		b.WriteString("No TPM2 chip was found: the system disk will NOT be encrypted.\n")
-		b.WriteString("Your home directory is still encrypted with your login password.\n\n")
-	}
-	b.WriteString(m.confirm.View() + "\n\n")
-	b.WriteString(dimStyle.Render("Esc to go back, Ctrl+C to quit without changing anything"))
-	return b.String()
-}
-
-func (m model) renderDone() string {
-	var b strings.Builder
-	b.WriteString(okStyle.Render("Osmium is installed.") + "\n\n")
-	if m.result.Encrypted {
-		b.WriteString(warnStyle.Render("Write down this recovery key now. It is shown only once.") + "\n\n")
-		b.WriteString("  " + keyStyle.Render(m.result.RecoveryKey) + "\n\n")
-		b.WriteString("You need it only if the computer stops unlocking its disk by itself\n")
-		b.WriteString("(for example after a firmware or Secure Boot change).\n\n")
-	}
-	b.WriteString(install.SecureBootSummary(m.result.SecureBoot) + "\n\n")
-	b.WriteString("Remove the installation media. At first boot you will be asked to create\n")
-	b.WriteString("your user; your home directory is encrypted with that password.\n\n")
-	b.WriteString(dimStyle.Render("Enter to reboot, q to exit to a shell"))
-	return b.String()
 }

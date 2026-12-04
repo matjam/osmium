@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Start the Osmium installer on the first console.
+#
+# The installer runs inside kmscon, a console drawn on the DRM framebuffer
+# (simpledrm works before any GPU driver loads), for truecolor and a
+# proper font. If kmscon cannot start (no DRM device, a GPU it cannot
+# drive), it runs on the Linux console with a Terminus font and the
+# 16-colour palette instead. Booting with osmium.console=vt (the "basic
+# console" boot entry) goes straight to the Linux console.
+#
+# Why kmscon: it draws with DRM dumb buffers, so it needs no GPU driver
+# or Mesa and adds about 2 MB (plus the font). cage with foot would also
+# give truecolor, but wlroots pulls in Mesa and LLVM, hundreds of MB.
+# kmscon ignores the OSC 11 background colour, so the background is black.
+#
+#   osmium-console            start (from root's login on tty1)
+#   osmium-console --session  the session kmscon runs
+set -u
+
+state=/run/osmium
+marker=$state/kmscon-session
+
+if [[ ${1:-} == --session ]]; then
+    # Inside kmscon: it reached us, so its display works. kmscon starts
+    # us with an empty environment, and starts us again when we exit.
+    touch "$marker"
+    # /etc/profile uses unset variables.
+    set +u
+    # shellcheck disable=SC1091
+    source /etc/profile
+    export HOME=/root TERM=xterm-256color COLORTERM=truecolor OSMIUM_CONSOLE=kmscon
+    cd "$HOME" || true
+    osmium-install
+    echo
+    echo "The Osmium installer exited. Run 'osmium-install' to start it again;"
+    echo "leaving this shell starts it again too."
+    exec bash -i
+fi
+
+mkdir -p "$state"
+rm -f "$marker"
+
+use_kmscon=1
+grep -qw 'osmium.console=vt' /proc/cmdline && use_kmscon=0
+compgen -G '/dev/dri/card*' >/dev/null || use_kmscon=0
+command -v kmscon >/dev/null || use_kmscon=0
+
+if (( use_kmscon )); then
+    # Let a GPU driver that is still loading take over from simpledrm
+    # first: when it does so under kmscon, kmscon loses its display and
+    # exits. If that happens anyway after the session started, start
+    # kmscon again on the new device.
+    udevadm settle --timeout=15 2>/dev/null || true
+    for try in 1 2 3; do
+        rm -f "$marker"
+        kmscon --vt=1 --no-switchvt --login -- /usr/local/bin/osmium-console --session \
+            >>"$state/kmscon.log" 2>&1
+        [[ -e $marker ]] || break
+        echo "osmium-console: kmscon exited (try $try); starting it again." >>"$state/kmscon.log"
+        sleep 1
+        udevadm settle --timeout=5 2>/dev/null || true
+    done
+    if [[ -e $marker ]]; then
+        echo "osmium-console: the graphical console keeps exiting (see $state/kmscon.log);" >&2
+    else
+        echo "osmium-console: the graphical console did not start (see $state/kmscon.log);" >&2
+    fi
+    echo "osmium-console: using the basic console." >&2
+fi
+
+# The Linux console: a Terminus font with box drawing (the IBM PC set
+# keeps all 16 colours), sized for the screen.
+size=16
+if [[ -r /sys/class/graphics/fb0/virtual_size ]]; then
+    width=$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size)
+    if (( width >= 3000 )); then
+        size=32
+    elif (( width >= 2200 )); then
+        size=24
+    elif (( width >= 1600 )); then
+        size=20
+    fi
+fi
+setfont "ter-i${size}b" 2>/dev/null || setfont ter-i16b 2>/dev/null || true
+osmium-install
