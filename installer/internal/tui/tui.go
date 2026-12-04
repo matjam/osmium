@@ -407,7 +407,9 @@ func (m model) switchPalette() (tea.Model, tea.Cmd) {
 	m.stageAt = m.now() // re-run the title decode as a flourish
 	var cmds []tea.Cmd
 	if m.vt {
-		cmds = append(cmds, tea.Raw(m.theme.VTPaletteSeq()))
+		// The framebuffer console does not repaint cells already drawn
+		// when its palette changes, so clear and redraw everything.
+		cmds = append(cmds, tea.Sequence(tea.Raw(m.theme.VTPaletteSeq()), tea.ClearScreen))
 	}
 	cmds = append(cmds, m.kick())
 	return m, tea.Batch(cmds...)
