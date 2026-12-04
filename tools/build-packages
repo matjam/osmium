@@ -64,7 +64,6 @@ grep -q '^Server = https://geo.mirror.pkgbuild.com' "$conf" || die "could not wr
 makepkg_conf="$work/makepkg.conf"
 cp /usr/share/devtools/makepkg.conf.d/x86_64.conf "$makepkg_conf"
 rm -rf "$makepkg_conf.d"
-cp -r /usr/share/devtools/makepkg.conf.d/x86_64.conf.d "$makepkg_conf.d"
 printf 'PACKAGER="Osmium <packaging@osmium.invalid>"\n' >> "$makepkg_conf"
 
 chroot="$work/chroot"
@@ -102,7 +101,9 @@ for name in "${pkgs[@]}"; do
     sed -i "s/^pkgver=.*/pkgver=$ver/" "$stage/PKGBUILD"
     cp "$tarball" "$stage/osmium-$ver.tar.gz"
 
-    mapfile -t files < <(cd "$stage" && makepkg --config "$makepkg_conf" --packagelist)
+    list="$(cd "$stage" && makepkg --config "$makepkg_conf" --packagelist)" || die "$name: makepkg --packagelist failed"
+    mapfile -t files <<<"$list"
+    (( ${#files[@]} )) && [[ -n ${files[0]} ]] || die "$name: no packages listed"
     have=1
     for f in "${files[@]}"; do [[ -f $out/$(basename "$f") ]] || have=0; done
     if (( have )); then
