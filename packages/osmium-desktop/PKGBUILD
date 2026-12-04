@@ -27,7 +27,9 @@ depends=(
   greetd dux-greeter
 
   # Audio, Bluetooth, secrets, user directories
-  pipewire wireplumber pipewire-pulse pipewire-alsa
+  pipewire wireplumber pipewire-pulse pipewire-alsa pipewire-jack
+  # (named here so pacman doesn't pick other providers: jack2, gstreamer)
+  qt6-multimedia-ffmpeg
   bluez bluez-utils
   gnome-keyring libsecret
   xdg-user-dirs xdg-utils

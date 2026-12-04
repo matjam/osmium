@@ -113,7 +113,14 @@ for name in "${pkgs[@]}"; do
     have=1
     for f in "${files[@]}"; do [[ -f $out/$(basename "$f") ]] || have=0; done
     if (( have )); then
-        log "$name $ver is already in the repository"
+        # Built before; add it if an earlier run stopped before repo-add.
+        for f in "${files[@]}"; do
+            entry="$(basename "$f" | sed -E 's/-[^-]+\.pkg\.tar\.zst$//')"
+            if ! tar -tzf "$out/osmium.db.tar.gz" 2>/dev/null | grep -qx "$entry/"; then
+                built+=("$out/$(basename "$f")")
+            fi
+        done
+        log "$name is already built"
         continue
     fi
 

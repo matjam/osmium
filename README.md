@@ -27,8 +27,29 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   under `/usr/lib/systemd`, the homed-firstboot and systemd-firstboot
   drop-ins, the sudoers drop-in, snapper's config template, the mirror
   lists, systemd presets and the `osmium` migration runner.
-- `osmium-desktop`, `osmium-apps` and `osmium-config-*` arrive in
-  milestone 4 as further directories under `packages/`.
+- `osmium-desktop` — the desktop (see "The desktop" below): Hyprland,
+  DankMaterialShell, the greeter, audio, Bluetooth, the keyring, fonts
+  and theming, plus Osmium's Hyprland defaults in `/usr/share/osmium/hypr`
+  and the starting user configuration in `/etc/skel`. (Hyprland's
+  configuration lives here rather than in a separate
+  `osmium-config-hyprland`: it only makes sense together with the shell.)
+- `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
+  and thumbnailers), Papers, Loupe, Showtime, File Roller, Text Editor,
+  Calculator, Disks, CUPS with cups-browsed, avahi and nss-mdns,
+  system-config-printer, Flatpak and fwupd.
+- `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
+  built from upstream's tagged release. It is the one package that is not
+  Osmium's own: Arch's extra carries the shell but not the greeter.
+
+The presets in the packages are applied by the installer
+(`systemctl preset-all`) and after that by osmium-base's pacman hook
+`zz-osmium-presets.hook` (`osmium presets apply`). The hook applies an
+Osmium preset rule the first time it appears on a machine (a new line in
+an Osmium preset file, or the first install), and again whenever a
+transaction installs the unit file the rule names (so `enable cups.socket`
+takes effect when cups arrives later). A rule already applied is not
+applied again on upgrades, so a unit the administrator disabled stays
+disabled. What has been applied is recorded in `/var/lib/osmium/presets`.
 
 Only machine-specific files stay written by the installer: fstab,
 crypttab, hostname, hosts, locale, vconsole, limine.conf, mkinitcpio's
@@ -73,7 +94,9 @@ then export it into `packages/osmium-keyring/osmium.gpg` and
 
 The ISO carries the repository at `/var/lib/osmium/repo`; its
 `pacman.conf` lists `[osmium]` above `[core]`, and the installer
-pacstraps `osmium-base` and `osmium-boot` from it. The installed system
+pacstraps `osmium-base`, `osmium-boot`, `osmium-desktop` and
+`osmium-apps` from it (and their Arch dependencies from Arch's mirrors,
+so installing needs the network). The installed system
 gets a copy of that repository at the same path and an `[osmium]` entry
 whose servers are in `/etc/pacman.d/osmium-mirrorlist` (owned by
 osmium-base): for now `Server = file:///var/lib/osmium/repo`, so
@@ -101,7 +124,131 @@ migrations, shipped as executables named `NNNN-description`:
 
 They run in number order; the first failure stops the run and is retried
 next time. A migration must check before it changes anything and never
-replace a file that is already there.
+replace a file that is already there. Numbers are shared between
+packages: osmium-base uses 0001-0999, osmium-desktop 1001-1999,
+osmium-apps 2001-2999.
+
+## The desktop
+
+The machine boots to `graphical.target` (systemd's default) and greetd
+(`display-manager.service`, enabled by osmium-desktop's preset) shows
+DankMaterialShell's greeter, `dms-greeter`, running under Hyprland on
+tty1. Logging in there goes through `/etc/pam.d/greetd`:
+`pam_systemd_home` (from Arch's `system-auth`) unlocks and mounts the
+systemd-homed LUKS home with the password, and `pam_gnome_keyring`
+unlocks the GNOME keyring's "login" keyring with the same password
+(creating it at the first login). The session is Hyprland
+(`start-hyprland`), which starts `hyprland-session.target`; that pulls in
+`graphical-session.target`, which starts DankMaterialShell
+(`dms.service`, a user unit enabled by preset). DMS is the bar, launcher,
+notifications, control centre (network, Bluetooth, audio, power
+profiles), lock screen, polkit agent, clipboard history, screenshots and
+wallpaper.
+
+greetd's own `/etc/greetd/config.toml` is left alone: osmium-desktop's
+drop-in `greetd.service.d/osmium.conf` points greetd at
+`/usr/share/osmium/greetd/config.toml`. `pam_gnome_keyring` is added to
+`/etc/pam.d/greetd` (auth and session) and `/etc/pam.d/passwd` (password)
+by system migration `1001-pam-gnome-keyring`, which edits those files in
+place and only adds what is missing.
+
+**Changing your password:** use `passwd`. It changes the homed password
+(through `pam_systemd_home`) and the keyring's password together.
+`homectl passwd` bypasses PAM, so the keyring keeps the old password and
+asks for it at the next login; unlock it once with the old password and
+change it in Seahorse (or `secret-tool`-aware apps), or delete
+`~/.local/share/keyrings/login.keyring` to start a new one.
+
+Everything follows the wallpaper: DMS runs matugen on it and writes
+colours for Hyprland's borders (`~/.config/hypr/dms/colors.lua`), GTK 3
+and 4 (`dank-colors.css`, imported by `~/.config/gtk-{3,4}.0/gtk.css`,
+with adw-gtk3 as the GTK 3 theme), Qt (qt6ct, with
+`QT_QPA_PLATFORMTHEME=qt6ct`) and Ghostty (the `dankcolors` theme). The
+default wallpaper, `/usr/share/backgrounds/osmium/osmium.jpg`, is
+generated by `tools/make-wallpaper` and ships under Osmium's licence.
+Fonts: Noto (with CJK and emoji), JetBrains Mono, Fira Code, Hack and
+Cascadia Code Nerd Fonts and the Nerd Font symbols;
+`/usr/share/fontconfig/conf.avail/75-osmium-fonts.conf` (enabled the Arch
+way, by a link in `conf.default`) makes Noto Color Emoji the emoji
+fallback of every generic family and JetBrains Mono the monospace font.
+
+### How your desktop configuration is layered
+
+Hyprland 0.57 reads only Lua (`~/.config/hypr/hyprland.lua`). A new
+account gets, from `/etc/skel` (and accounts older than osmium-desktop
+from user migration `1001-desktop-config`, which copies only what is
+missing):
+
+    ~/.config/hypr/hyprland.lua    yours: requires the layers below, then your own settings
+    ~/.config/hypr/osmium -> /usr/share/osmium/hypr
+                                   Osmium's defaults (defaults.lua, rules.lua, binds.lua),
+                                   updated with osmium-desktop; never edit
+    ~/.config/hypr/dms/*.lua       written by DMS's settings (colours, gaps, cursor,
+                                   input, window rules, displays, keybind editor)
+    ~/.config/hypr/monitors.lua    this machine's monitors; empty = auto-detect
+    ~/.config/dms/settings.json    DMS settings (starts with the dynamic, wallpaper-based theme)
+    ~/.config/ghostty/config       Ghostty: the DMS colours, JetBrains Mono Nerd Font
+    ~/.config/gtk-{3,4}.0/gtk.css  import DMS's colours
+    ~/.config/qt6ct/qt6ct.conf     DMS's Qt colour scheme (written by the migration)
+
+`hyprland.lua` loads Osmium's defaults first, then DMS's files, then
+`monitors.lua`; whatever you add at the end wins. To change a default,
+set it again at the end (`hl.config({ general = { gaps_out = 16 } })`);
+to change a key, `hl.unbind("SUPER + B")` then `hl.bind(...)`, or use
+DMS's keybind editor. To stop following Osmium's defaults entirely,
+replace the `osmium` link with a copy. GTK and GNOME defaults (adw-gtk3
+dark, Adwaita icons and cursor, Noto Sans, JetBrains Mono) come from
+`/usr/share/glib-2.0/schemas/90_osmium-desktop.gschema.override`;
+your own `gsettings` win.
+
+Windows tile (dwindle; Super+Alt+Space switches to master/stack).
+Dialogs, file pickers, settings panels and small utilities float centred
+(`rules.lua`); Super+T floats or tiles any window. Super with the left
+mouse button moves a window, with the right button resizes it, and
+floating windows also resize from their borders.
+
+### Keybindings
+
+Super+K (or Super+Shift+/) shows them all in DMS's cheat sheet, which
+reads `binds.lua` and your overrides.
+
+| Keys | Action |
+|---|---|
+| Super+Return | Terminal (Ghostty) |
+| Super+Space | Launcher (apps, files, calculator, emoji) |
+| Super+E | Files (Nautilus) |
+| Super+B / Super+Shift+B | Firefox / private window |
+| Super+Q | Close window |
+| Super+T | Float / tile window |
+| Super+F / Super+Shift+F | Fullscreen / maximise |
+| Super+P | Pin a floating window to every workspace |
+| Super+C | Centre a floating window |
+| Super+G, Super+Alt+Tab | Group windows as tabs, next tab |
+| Super+J | Toggle split direction (dwindle) |
+| Super+Alt+Space | Switch layout: dwindle / master |
+| Super+Alt+Return | Swap with master |
+| Super+arrows | Move focus |
+| Super+Shift+arrows | Swap window |
+| Super+Ctrl+arrows | Focus monitor |
+| Super+Shift+Ctrl+arrows | Move window to monitor |
+| Super+minus / equal (+Shift) | Narrower / wider (shorter / taller) |
+| Super+1..9, 0 | Workspace 1..10 |
+| Super+Shift+1..9, 0 | Move window to workspace 1..10 |
+| Super+[ / ], Super+scroll | Previous / next workspace |
+| Super+S / Super+Shift+S | Scratchpad / move window there |
+| Super+Tab | Workspace overview |
+| Super+V | Clipboard history |
+| Super+N | Notifications |
+| Super+A | Control centre (network, Bluetooth, audio) |
+| Super+D | Dashboard |
+| Super+comma | DMS settings |
+| Super+Ctrl+Space | Wallpaper |
+| Super+Shift+N | Night light |
+| Super+Ctrl+L | Lock |
+| Super+Escape | Power menu (log out, suspend, restart, shut down) |
+| Ctrl+Alt+Delete | Process list |
+| Print / Shift+Print / Alt+Print | Screenshot: region / screen / window (also Super+Shift+R) |
+| Media and brightness keys | Volume, mute, playback, brightness (also when locked) |
 
 ## Building the ISO
 
