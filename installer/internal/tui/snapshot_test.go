@@ -240,8 +240,29 @@ func snapshotScreens(t *testing.T, s *snapshotter) {
 	m = typed(m, "de")
 	s.shot("04-keymap-filter", m)
 	m = keys(m, tea.KeyPressMsg{Code: tea.KeyEnter}, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.stage != stageAccount {
+		t.Fatalf("%sstage %v after the keymap, want account", s.prefix, m.stage)
+	}
+	s.shot("05-account-empty", m)
+	m = typed(m, "ada")
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m = typed(m, "Ada Lovelace")
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m = typed(m, "correct horse")
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m = typed(m, "correct house")
+	s.shot("05-account-typed", m)
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	s.shot("05-account-mismatch", m)
+	m = typed(m, "correct horse")
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m = typed(m, "correct horse")
+	m = keys(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.stage != stageConfirm {
+		t.Fatalf("%sstage %v after the account, want confirm (problem %q)", s.prefix, m.stage, m.problem)
+	}
 	m = typed(m, "erase")
-	s.shot("05-confirm", m)
+	s.shot("06-confirm", m)
 
 	// Mid-install: run the demo install until 60 packages are in.
 	feed := NewLogFeed()
@@ -259,19 +280,23 @@ func snapshotScreens(t *testing.T, s *snapshotter) {
 	m.enterStage(stageInstalling)
 	m.stageAt = s.now.Add(-time.Minute)
 	m.anim.frame = 17
-	s.shot("06-installing", m)
+	s.shot("07-installing", m)
 
 	done := m
 	done.result = install.Result{Encrypted: true, RecoveryKey: "fdjkebhe-rdtfgjkl-cbdevlnr-tuvhijkl-bdcefghj-klnrtuvc-ijklnrtu-vcbdefgh",
-		SecureBoot: install.SecureBootResult{Capable: true, Enrolled: true}}
+		SecureBoot: install.SecureBootResult{Capable: true, Enrolled: true}, Account: install.AccountResult{UserName: "ada"}}
 	done.run.finish(nil, s.now)
 	done.enterStage(stageDone)
 	done.stageAt = s.now.Add(-time.Minute)
-	s.shot("07-done", done)
+	s.shot("08-done", done)
+	fallback := done
+	fallback.result.Encrypted = false
+	fallback.result.Account = install.AccountResult{Error: "homectl create: exit status 1: Failed to create user home"}
+	s.shot("08-done-account-failed", fallback)
 
 	failed := m
 	failed.err = demo.ErrDemoFailure
 	failed.enterStage(stageFailed)
 	failed.stageAt = s.now.Add(-time.Minute)
-	s.shot("08-failed", failed)
+	s.shot("09-failed", failed)
 }

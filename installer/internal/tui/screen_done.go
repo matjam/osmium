@@ -32,15 +32,19 @@ func (m model) viewDone(w, h int) string {
 		para(t.Text, l)
 	}
 	b.WriteString("\n")
-	para(t.Text, "Remove the installation media. At first boot you will be asked to create "+
-		"your user; your home directory is encrypted with that password.")
+	acct := t.Text
+	if m.result.Account.Error != "" {
+		acct = t.Warn
+	}
+	para(acct, strings.ReplaceAll(install.AccountSummary(m.result.Account), "\n", " "))
+	para(t.Text, "Remove the installation media.")
 	b.WriteString("\n")
 	b.WriteString(t.Key.Render("Enter") + t.KeyHint.Render(" to reboot, ") + t.Key.Render("q") + t.KeyHint.Render(" to exit to a shell"))
 	title := "DEPLOYMENT COMPLETE"
 	if m.result.Encrypted {
 		title = "RECOVERY KEY"
 	}
-	return m.panel(frameNormal, title, "07", w, h, b.String())
+	return m.panel(frameNormal, title, "08", w, h, b.String())
 }
 
 // recoveryKey lays the key out in numbered groups, each split in half,

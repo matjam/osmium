@@ -88,6 +88,7 @@ func paletteIndex(name string) int {
 type Glyphs struct {
 	Rain                       []rune
 	Selected, Bullet, Arrow    string
+	Mask                       string // shown for each character of a password
 	Fill, Partial, Empty       string
 	BarL, BarR                 string
 	Spin                       []string
@@ -102,7 +103,7 @@ type Glyphs struct {
 
 var richGlyphs = Glyphs{
 	Rain:     []rune("0123456789ABCDEF" + "ΛΞΣΦΨΩλξπψωδθ" + "ЖЗИЛФЦШЩЪЫЯ" + "∆∇∑∏√∞≈≠≡⊕⊗" + "<>/\\|=+*:"),
-	Selected: "▶", Bullet: "▪", Arrow: "▸",
+	Selected: "▶", Bullet: "▪", Arrow: "▸", Mask: "•",
 	Fill: "█", Partial: "▓▒░", Empty: "·",
 	BarL: "▕", BarR: "▏",
 	Spin:     []string{"◐", "◓", "◑", "◒"},
@@ -115,7 +116,7 @@ var richGlyphs = Glyphs{
 // shade blocks, a little Greek.
 var basicGlyphs = Glyphs{
 	Rain:     []rune("0123456789ABCDEF" + "ΓΘΣΦΩαβδεμπστφ" + "≡±÷√∞≈∩" + "<>/\\|=+*:"),
-	Selected: "►", Bullet: "■", Arrow: "►",
+	Selected: "►", Bullet: "■", Arrow: "►", Mask: "*",
 	Fill: "█", Partial: "▓▒░", Empty: "·",
 	BarL: "[", BarR: "]",
 	Spin:     []string{"|", "/", "-", "\\"},

@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+
+	"github.com/matjam/osmium/installer/internal/secret"
 )
 
 // Runner has the shape of the installer's command runner but executes
@@ -37,6 +39,13 @@ func (r *Runner) Run(ctx context.Context, name string, args ...string) error {
 
 // RunInput pretends to run name with args and stdin; stdin is discarded.
 func (r *Runner) RunInput(ctx context.Context, _ string, name string, args ...string) error {
+	r.record(ctx, name, args)
+	return ctx.Err()
+}
+
+// RunSecretEnv pretends to run name with args and a secret in its
+// environment; the secret is not looked at.
+func (r *Runner) RunSecretEnv(ctx context.Context, _ string, _ secret.Secret, name string, args ...string) error {
 	r.record(ctx, name, args)
 	return ctx.Err()
 }

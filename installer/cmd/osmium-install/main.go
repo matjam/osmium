@@ -115,7 +115,8 @@ func run(ctx context.Context, o options) error {
 		in := install.New(runner, log, o.target, "/run")
 		in.Progress = progress
 		p := planFor(a, encrypt)
-		log.InfoContext(ctx, "plan", "disk", p.Disk, "hostname", p.Hostname, "timezone", p.Timezone, "keymap", p.Keymap, "encrypt", p.Encrypt)
+		log.InfoContext(ctx, "plan", "disk", p.Disk, "hostname", p.Hostname, "timezone", p.Timezone, "keymap", p.Keymap,
+			"encrypt", p.Encrypt, "user", accountName(p))
 		return in.Install(ctx, p)
 	}
 
@@ -154,8 +155,10 @@ func run(ctx context.Context, o options) error {
 	return nil
 }
 
+// planFor turns answers into a plan. The plan's account shares the
+// answers' password bytes, so wiping either wipes both.
 func planFor(a answers.Answers, encrypt bool) plan.Plan {
-	return plan.Plan{
+	p := plan.Plan{
 		Disk:                 a.Disk,
 		Hostname:             a.Hostname,
 		Timezone:             a.Timezone,
@@ -164,6 +167,18 @@ func planFor(a answers.Answers, encrypt bool) plan.Plan {
 		KernelCmdlineExtra:   a.KernelCmdlineExtra,
 		SkipSecureBootEnroll: a.SkipSecureBootEnroll,
 	}
+	if a.HasAccount() {
+		p.Account = &plan.Account{UserName: a.UserName, RealName: a.RealName, Password: a.Password}
+	}
+	return p
+}
+
+// accountName is the account the plan creates, for the log.
+func accountName(p plan.Plan) string {
+	if p.Account == nil {
+		return "(at first boot)"
+	}
+	return p.Account.UserName
 }
 
 // checkDisk re-checks the chosen disk immediately before erasing it.
@@ -187,6 +202,7 @@ func runUnattended(ctx context.Context, o options, catalog *answers.FSCatalog, e
 	}
 	a, err := answers.Parse(f)
 	f.Close()
+	defer a.Password.Wipe()
 	if err != nil {
 		return err
 	}
@@ -199,6 +215,7 @@ func runUnattended(ctx context.Context, o options, catalog *answers.FSCatalog, e
 		fmt.Printf("disk %s: ESP %s (%d MiB), root %s, encrypted=%v\n", p.Disk, p.ESP(), plan.ESPSizeMiB, p.RootPartition(), p.Encrypt)
 		fmt.Printf("kernel cmdline: %s\n", p.KernelCmdline("<btrfs-uuid>"))
 		fmt.Print(p.MkinitcpioConf())
+		fmt.Printf("account: %s\n", accountName(p))
 		candidates, err := disk.Candidates(ctx, runner, env)
 		if err == nil {
 			err = checkDisk(candidates, a.Disk)
@@ -227,5 +244,6 @@ func runUnattended(ctx context.Context, o options, catalog *answers.FSCatalog, e
 		fmt.Println("No TPM2: the system disk is not encrypted.")
 	}
 	fmt.Println(install.SecureBootSummary(res.SecureBoot))
+	fmt.Println(install.AccountSummary(res.Account))
 	return nil
 }

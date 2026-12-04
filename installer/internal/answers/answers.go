@@ -9,6 +9,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/matjam/osmium/installer/internal/secret"
 )
 
 // Answers is everything the installer needs from the user. Everything else
@@ -39,6 +41,14 @@ type Answers struct {
 	// another OS seals its own disk key to PCR 7 (BitLocker), and for the
 	// VM test of the later-enrolment path. Not asked by the TUI.
 	SkipSecureBootEnroll bool `json:"skip_secure_boot_enroll,omitempty"`
+
+	// UserName, RealName and Password describe the user's account, which
+	// the installer creates as a systemd-homed home. All optional: with
+	// no UserName and Password, the first boot asks for the account.
+	// RealName may be empty. Password never prints (see package secret).
+	UserName string        `json:"user_name,omitempty"`
+	RealName string        `json:"real_name,omitempty"`
+	Password secret.Secret `json:"password,omitempty"`
 }
 
 // Validation errors. Callers can match them with errors.Is.
@@ -111,5 +121,6 @@ func (a Answers) Validate(c Catalog) error {
 	if strings.ContainsAny(a.KernelCmdlineExtra, "\n\r") {
 		errs = append(errs, fmt.Errorf("%w: kernel_cmdline_extra contains a newline", ErrCmdline))
 	}
+	errs = append(errs, a.validateAccount()...)
 	return errors.Join(errs...)
 }

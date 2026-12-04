@@ -22,11 +22,10 @@ func (m *model) updatePick(msg tea.Msg, l *list.Model, set func(string), next st
 		case isKey(msg, "enter"):
 			if it, ok := l.SelectedItem().(item); ok {
 				set(it.value)
-				m.enterStage(next)
-				if next == stageConfirm {
-					m.confirm.SetValue("")
-					return *m, tea.Batch(m.confirm.Focus(), m.kick())
+				if next == stageAccount {
+					return *m, m.enterAccount()
 				}
+				m.enterStage(next)
 			}
 			return *m, m.kick()
 		}

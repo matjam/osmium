@@ -2,9 +2,12 @@ package answers
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/matjam/osmium/installer/internal/secret"
 )
 
 type fakeCatalog struct{}
@@ -28,6 +31,11 @@ func TestParse(t *testing.T) {
 			in:   `{"disk":"/dev/vda","hostname":"box","timezone":"UTC","keymap":"us","confirm_erase":"/dev/vda","recovery_key_file":"/run/k","kernel_cmdline_extra":"console=ttyS0"}`,
 			want: Answers{Disk: "/dev/vda", Hostname: "box", Timezone: "UTC", Keymap: "us", ConfirmErase: "/dev/vda", RecoveryKeyFile: "/run/k", KernelCmdlineExtra: "console=ttyS0"},
 		},
+		{
+			name: "account",
+			in:   `{"disk":"/dev/vda","user_name":"alice","real_name":"Alice Example","password":"pä\\ss\"w"}`,
+			want: Answers{Disk: "/dev/vda", UserName: "alice", RealName: "Alice Example", Password: secret.Secret("pä\\ss\"w")},
+		},
 		{name: "unknown field", in: `{"disk":"/dev/vda","dsik":"x"}`, wantErr: true},
 		{name: "not json", in: `disk=/dev/vda`, wantErr: true},
 		{name: "trailing data", in: `{"disk":"/dev/vda"} {}`, wantErr: true},
@@ -38,7 +46,7 @@ func TestParse(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
-			if !tt.wantErr && got != tt.want {
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("got %+v, want %+v", got, tt.want)
 			}
 		})
@@ -62,6 +70,13 @@ func TestValidate(t *testing.T) {
 		{name: "erase not confirmed", mutate: func(a *Answers) { a.ConfirmErase = "" }, want: []error{ErrNotConfirmed}},
 		{name: "confirmed other disk", mutate: func(a *Answers) { a.ConfirmErase = "/dev/sda" }, want: []error{ErrNotConfirmed}},
 		{name: "cmdline newline", mutate: func(a *Answers) { a.KernelCmdlineExtra = "a\nb" }, want: []error{ErrCmdline}},
+		{name: "account", mutate: withAccount("alice", "Alice Example", "pw")},
+		{name: "account without real name", mutate: withAccount("alice", "", "pw")},
+		{name: "account without password", mutate: withAccount("alice", "", ""), want: []error{ErrPassword}},
+		{name: "password without name", mutate: withAccount("", "", "pw"), want: []error{ErrMissing}},
+		{name: "real name alone", mutate: withAccount("", "Alice", ""), want: []error{ErrMissing}},
+		{name: "reserved name", mutate: withAccount("root", "", "pw"), want: []error{ErrReserved}},
+		{name: "bad name and real name", mutate: withAccount("Alice", "A:B", "pw"), want: []error{ErrUserName, ErrRealName}},
 		{name: "two problems", mutate: func(a *Answers) { a.Hostname = "a_b"; a.Keymap = "zz" }, want: []error{ErrHostname, ErrKeymap}},
 	}
 	for _, tt := range tests {
@@ -81,6 +96,77 @@ func TestValidate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func withAccount(name, real, pw string) func(*Answers) {
+	return func(a *Answers) {
+		a.UserName, a.RealName = name, real
+		if pw != "" {
+			a.Password = secret.Secret(pw)
+		}
+	}
+}
+
+func TestValidUserName(t *testing.T) {
+	tests := []struct {
+		name string
+		want error
+	}{
+		{"alice", nil},
+		{"_svc", nil},
+		{"a1-b_c", nil},
+		{strings.Repeat("a", 32), nil},
+		{"", ErrUserName},
+		{strings.Repeat("a", 33), ErrUserName},
+		{"Alice", ErrUserName},
+		{"1alice", ErrUserName},
+		{"-alice", ErrUserName},
+		{"al ice", ErrUserName},
+		{"al.ice", ErrUserName},
+		{"alice:x", ErrUserName},
+		{"ålice", ErrUserName},
+		{"root", ErrReserved},
+		{"nobody", ErrReserved},
+		{"wheel", ErrReserved},
+		{"http", ErrReserved},
+		{"systemd-journal", ErrReserved},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidUserName(tt.name)
+			if tt.want == nil && err != nil || tt.want != nil && !errors.Is(err, tt.want) {
+				t.Errorf("ValidUserName(%q) = %v, want %v", tt.name, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidRealName(t *testing.T) {
+	for _, ok := range []string{"", "Alice Example", "Zoë Ångström-Ōno", "J. R. \"Bob\" Dobbs"} {
+		if err := ValidRealName(ok); err != nil {
+			t.Errorf("ValidRealName(%q) = %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"a:b", "tab\there", "new\nline", " lead", "trail ", strings.Repeat("x", 129), "\xff"} {
+		if err := ValidRealName(bad); !errors.Is(err, ErrRealName) {
+			t.Errorf("ValidRealName(%q) = %v, want ErrRealName", bad, err)
+		}
+	}
+}
+
+func TestValidPasswordNeverEchoes(t *testing.T) {
+	for _, bad := range []string{"", "secret\nline", "tab\tpw", "\xffpw"} {
+		err := ValidPassword(secret.Secret(bad))
+		if !errors.Is(err, ErrPassword) {
+			t.Errorf("ValidPassword(%q) = %v, want ErrPassword", bad, err)
+		}
+		if bad != "" && err != nil && strings.Contains(err.Error(), strings.TrimSpace(bad[:3])) {
+			t.Errorf("error repeats the password: %v", err)
+		}
+	}
+	if err := ValidPassword(secret.Secret("correct horse")); err != nil {
+		t.Error(err)
 	}
 }
 

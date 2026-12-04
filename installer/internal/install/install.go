@@ -14,6 +14,7 @@ import (
 
 	"github.com/matjam/osmium/installer/internal/boot"
 	"github.com/matjam/osmium/installer/internal/plan"
+	"github.com/matjam/osmium/installer/internal/secret"
 )
 
 // Runner executes external commands.
@@ -21,6 +22,9 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) error
 	Output(ctx context.Context, name string, args ...string) ([]byte, error)
 	RunInput(ctx context.Context, stdin string, name string, args ...string) error
+	// RunSecretEnv runs a command with key=value added to its
+	// environment, never logging the value.
+	RunSecretEnv(ctx context.Context, key string, value secret.Secret, name string, args ...string) error
 }
 
 // Result is what the user needs to know after a successful install.
@@ -29,6 +33,8 @@ type Result struct {
 	// RecoveryKey unlocks root if the TPM refuses. Empty when unencrypted.
 	RecoveryKey string
 	SecureBoot  SecureBootResult
+	// Account says whether the user's account was created.
+	Account AccountResult
 }
 
 // SecureBootResult says what happened to Secure Boot. Limine is always
@@ -58,6 +64,9 @@ type Installer struct {
 	RepoSource string
 	// EFIVars is where efivarfs is mounted.
 	EFIVars string
+	// LiveHome, LiveSkel and LiveRecordDir are the live system's /home,
+	// /etc/skel and homed record directory, used to create the account.
+	LiveHome, LiveSkel, LiveRecordDir string
 	// Progress, if set, is called with a short description as each step
 	// starts.
 	Progress func(step string)
@@ -66,7 +75,8 @@ type Installer struct {
 // New returns an installer that mounts the new system at target.
 func New(run Runner, log *slog.Logger, target, keyDir string) *Installer {
 	return &Installer{run: run, log: log, target: target, keyDir: keyDir,
-		RepoSource: plan.RepoDir, EFIVars: boot.EFIVarsDir}
+		RepoSource: plan.RepoDir, EFIVars: boot.EFIVarsDir,
+		LiveHome: liveHome, LiveSkel: liveSkel, LiveRecordDir: plan.HomedRecordDir}
 }
 
 func (in *Installer) step(ctx context.Context, s string) {
@@ -79,6 +89,10 @@ func (in *Installer) step(ctx context.Context, s string) {
 // Install erases p.Disk and installs Osmium on it.
 func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err error) {
 	res.Encrypted = p.Encrypt
+	if p.Account != nil {
+		// The password is needed once; whatever happens, it goes.
+		defer p.Account.Password.Wipe()
+	}
 	defer func() {
 		if err != nil {
 			in.cleanup(context.WithoutCancel(ctx), p)
@@ -141,6 +155,12 @@ func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err 
 				return res, err
 			}
 		}
+	}
+	// The account goes in before the first snapshot, so the snapshot has
+	// its record (the home itself is on @home, which is not snapshotted).
+	if p.Account != nil {
+		res.Account = in.createAccount(ctx, *p.Account)
+		p.Account.Password.Wipe()
 	}
 	if err := in.snapshot(ctx); err != nil {
 		return res, err
