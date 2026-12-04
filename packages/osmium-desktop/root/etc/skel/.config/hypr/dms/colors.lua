@@ -1,0 +1,2 @@
+-- DankMaterialShell writes this file: window border colours generated from
+-- the wallpaper. Empty until DMS first starts.

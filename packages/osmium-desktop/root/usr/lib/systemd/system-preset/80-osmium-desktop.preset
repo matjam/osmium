@@ -1,0 +1,7 @@
+# osmium-desktop's system services. Applied by the installer
+# ("systemctl preset-all") and, for rules new to a machine or units newly
+# installed, by osmium-base's pacman hook ("osmium presets apply").
+# greetd is the display manager (it is display-manager.service).
+enable greetd.service
+enable bluetooth.service
+enable power-profiles-daemon.service

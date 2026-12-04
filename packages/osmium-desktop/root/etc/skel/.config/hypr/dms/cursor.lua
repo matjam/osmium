@@ -1,0 +1,1 @@
+-- DankMaterialShell writes this file (cursor theme) from its settings.

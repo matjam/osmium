@@ -1,0 +1,50 @@
+# Built by tools/build-packages, which sets pkgver from git and supplies
+# the source tarball (git archive of the commit being built).
+pkgname=osmium-desktop
+pkgver=0
+pkgrel=1
+pkgdesc='Osmium desktop: Hyprland with DankMaterialShell, its greeter, and Osmium configuration'
+arch=(any)
+license=('LicenseRef-Osmium')
+depends=(
+  osmium-base
+
+  # Compositor and portals
+  hyprland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
+  qt6-wayland qt5-wayland xorg-xwayland
+
+  # Shell: DankMaterialShell, packaged by Arch as dux-shell (the project
+  # was renamed; it provides dms-shell and the `dms` command), and the
+  # optional dependencies its features use. It brings its own polkit
+  # agent, notifications, lock screen, launcher, screenshots and
+  # clipboard history.
+  dux-shell quickshell accountsservice matugen cava qt6-multimedia qt6ct
+  cups-pk-helper power-profiles-daemon networkmanager wtype i2c-tools
+  cliphist wl-clipboard
+
+  # Login: greetd with DMS's greeter (dux-greeter, built into [osmium])
+  greetd dux-greeter
+
+  # Audio, Bluetooth, secrets, user directories
+  pipewire wireplumber pipewire-pulse pipewire-alsa
+  bluez bluez-utils
+  gnome-keyring libsecret
+  xdg-user-dirs xdg-utils
+
+  # Look: libadwaita-style GTK 3, icons, cursor, fonts
+  adw-gtk-theme adwaita-icon-theme adwaita-cursors gsettings-desktop-schemas
+  noto-fonts noto-fonts-cjk noto-fonts-emoji noto-fonts-extra
+  ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols ttf-nerd-fonts-symbols-mono
+  ttf-firacode-nerd ttf-hack-nerd ttf-cascadia-code-nerd
+)
+source=("osmium-${pkgver}.tar.gz")
+sha256sums=(SKIP)
+
+package() {
+  cd osmium
+  cp -a --no-preserve=ownership packages/osmium-desktop/root/. "$pkgdir"/
+  # The Arch way to turn a fontconfig file on: a link in conf.default,
+  # which fontconfig's pacman hook links into /etc/fonts/conf.d.
+  install -dm755 "$pkgdir"/usr/share/fontconfig/conf.default
+  ln -s ../conf.avail/75-osmium-fonts.conf "$pkgdir"/usr/share/fontconfig/conf.default/75-osmium-fonts.conf
+}

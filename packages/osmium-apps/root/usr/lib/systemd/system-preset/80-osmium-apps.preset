@@ -1,0 +1,8 @@
+# osmium-apps' system services. Applied by the installer ("systemctl
+# preset-all") and by osmium-base's pacman hook ("osmium presets apply").
+# CUPS starts on demand through its socket; cups-browsed adds printers
+# avahi finds on the network.
+enable cups.socket
+enable cups-browsed.service
+enable avahi-daemon.service
+enable avahi-daemon.socket

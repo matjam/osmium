@@ -61,8 +61,11 @@ var Subvolumes = []Subvolume{
 
 // Packages is what pacstrap installs, from the Osmium repository on the
 // ISO: osmium-base pulls in the base system and Osmium's configuration,
-// osmium-boot the Secure Boot chain and snapshot boot entries.
-var Packages = []string{"osmium-base", "osmium-boot"}
+// osmium-boot the Secure Boot chain and snapshot boot entries,
+// osmium-desktop Hyprland, DankMaterialShell and the greeter, and
+// osmium-apps the applications. The system boots to graphical.target
+// (systemd's default), where osmium-desktop's preset enables greetd.
+var Packages = []string{"osmium-base", "osmium-boot", "osmium-desktop", "osmium-apps"}
 
 // BootTool is osmium-boot on the installed system (from its package).
 const BootTool = "/usr/bin/osmium-boot"

@@ -1,0 +1,40 @@
+#!/bin/sh
+# User migration 1001 (osmium-desktop): give an account the desktop's
+# starting configuration.
+#
+# Accounts created after osmium-desktop was installed get it from /etc/skel
+# already; this covers accounts that existed before. Copies only what is
+# missing, never replacing a file. Also writes qt6ct's settings, which need
+# the absolute path of the home (so /etc/skel can't carry them): Qt apps
+# then use the colours DankMaterialShell generates from the wallpaper.
+set -eu
+root="${OSMIUM_ROOT:-}"
+skel="$root/etc/skel"
+config="${XDG_CONFIG_HOME:-$HOME/.config}"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+for d in .config/hypr .config/dms .config/ghostty .config/gtk-3.0 .config/gtk-4.0 .local/state/dms; do
+    [ -d "$skel/$d" ] || continue
+    mkdir -p "$HOME/$d"
+    # --update=none never overwrites (and, unlike -n, is not an error);
+    # -a keeps the osmium link a link.
+    cp -a --update=none "$skel/$d/." "$HOME/$d/"
+done
+
+conf="$config/qt6ct/qt6ct.conf"
+if [ ! -e "$conf" ]; then
+    mkdir -p "$config/qt6ct"
+    cat > "$conf.new" <<EOF
+[Appearance]
+custom_palette=true
+color_scheme_path=$data/color-schemes/DankMatugen.colors
+icon_theme=Adwaita
+style=Fusion
+standard_dialogs=xdgdesktopportal
+
+[Fonts]
+fixed="JetBrainsMono Nerd Font,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+general="Noto Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+EOF
+    mv "$conf.new" "$conf"
+fi

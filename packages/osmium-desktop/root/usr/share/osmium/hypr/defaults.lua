@@ -1,0 +1,109 @@
+-- Osmium's Hyprland defaults: look, input, layouts and environment.
+--
+-- Package-owned (osmium-desktop) and replaced on every update: do not
+-- edit. ~/.config/hypr/hyprland.lua loads this through the link
+-- ~/.config/hypr/osmium; anything set after the require() there wins.
+-- Colours come from DankMaterialShell (dms/colors.lua, generated from the
+-- wallpaper), so none are set here.
+
+-- Monitors: Hyprland picks each display's preferred mode and places it
+-- automatically. A machine's own layout goes in ~/.config/hypr/monitors.lua
+-- (or DMS's Displays page, which writes ~/.config/hypr/dms/outputs.lua).
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
+
+-- Environment for the whole session (Hyprland exports it to systemd and
+-- D-Bus activated programs too).
+hl.env("XCURSOR_THEME", "Adwaita")
+hl.env("XCURSOR_SIZE", "24")
+hl.env("HYPRCURSOR_SIZE", "24")
+-- Qt follows the DMS colours through qt6ct (~/.config/qt6ct).
+hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
+hl.env("QT_QPA_PLATFORM", "wayland;xcb")
+hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
+hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
+hl.env("SDL_VIDEODRIVER", "wayland,x11")
+-- Programs that open a terminal (DMS, desktop files with Terminal=true).
+hl.env("TERMINAL", "ghostty")
+
+hl.config({
+	general = {
+		gaps_in = 4,
+		gaps_out = 8,
+		border_size = 2,
+		-- Tiling by default; Super+Alt+Space switches to master/stack.
+		layout = "dwindle",
+		-- Floating windows resize from their borders and gaps.
+		resize_on_border = true,
+		extend_border_grab_area = 12,
+		hover_icon_on_border = true,
+		allow_tearing = false,
+	},
+
+	decoration = {
+		rounding = 10,
+		active_opacity = 1.0,
+		inactive_opacity = 1.0,
+		shadow = {
+			enabled = true,
+			range = 12,
+			render_power = 3,
+			color = "rgba(00000055)",
+		},
+		blur = {
+			enabled = true,
+			size = 4,
+			passes = 2,
+		},
+	},
+
+	animations = {
+		enabled = true,
+	},
+
+	dwindle = {
+		preserve_split = true,
+	},
+
+	master = {
+		new_status = "slave",
+		mfact = 0.55,
+	},
+
+	input = {
+		kb_layout = "us",
+		follow_mouse = 1,
+		sensitivity = 0,
+		numlock_by_default = true,
+		touchpad = {
+			natural_scroll = true,
+			tap_to_click = true,
+			disable_while_typing = true,
+		},
+	},
+
+	misc = {
+		-- DMS draws the wallpaper; no Hyprland logo or splash underneath.
+		disable_hyprland_logo = true,
+		disable_splash_rendering = true,
+		force_default_wallpaper = 0,
+		focus_on_activate = true,
+	},
+
+	ecosystem = {
+		no_update_news = true,
+		no_donation_nag = true,
+	},
+})
+
+-- Quick, unobtrusive animations.
+hl.curve("osmiumOut", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
+hl.animation({ leaf = "windows", enabled = true, speed = 4, bezier = "osmiumOut" })
+hl.animation({ leaf = "windowsIn", enabled = true, speed = 4, bezier = "osmiumOut", style = "popin 90%" })
+hl.animation({ leaf = "windowsOut", enabled = true, speed = 2, bezier = "osmiumOut", style = "popin 90%" })
+hl.animation({ leaf = "border", enabled = true, speed = 5, bezier = "osmiumOut" })
+hl.animation({ leaf = "fade", enabled = true, speed = 3, bezier = "osmiumOut" })
+hl.animation({ leaf = "workspaces", enabled = true, speed = 3, bezier = "osmiumOut", style = "slide" })
+hl.animation({ leaf = "layers", enabled = true, speed = 3, bezier = "osmiumOut", style = "fade" })
+
+-- Three-finger swipe switches workspaces.
+hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })

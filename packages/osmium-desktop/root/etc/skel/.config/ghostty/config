@@ -1,0 +1,10 @@
+# Ghostty settings (https://ghostty.org/docs/config). Yours to edit.
+# Colours follow the wallpaper: DankMaterialShell writes the "dankcolors"
+# theme into themes/ whenever the wallpaper or theme changes.
+theme = dankcolors
+font-family = JetBrainsMono Nerd Font
+font-size = 11
+window-padding-x = 8
+window-padding-y = 8
+window-decoration = none
+confirm-close-surface = false
