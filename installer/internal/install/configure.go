@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/matjam/osmium/installer/internal/boot"
@@ -28,21 +27,32 @@ func (in *Installer) writeFile(rel, content string, mode os.FileMode) error {
 	return nil
 }
 
+// preConfigured lists the files preConfigure writes, relative to the root.
+func (in *Installer) preConfigured(p plan.Plan) []string {
+	files := []string{"etc/vconsole.conf", "etc/mkinitcpio.conf.d/osmium.conf"}
+	if p.Encrypt {
+		files = append(files, "etc/crypttab")
+	}
+	return files
+}
+
 // preConfigure writes the files mkinitcpio reads, before pacstrap installs
 // the kernel, so the initramfs pacstrap builds is already the right one.
+// pacman keeps a configuration file it finds already there (systemd ships
+// /etc/crypttab) and installs its own copy as .pacnew.
 func (in *Installer) preConfigure(ctx context.Context, p plan.Plan, u UUIDs) error {
 	in.step(ctx, "Preparing initramfs configuration")
-	files := []struct {
-		rel, content string
-	}{
-		{"etc/vconsole.conf", p.VconsoleConf()},
-		{"etc/mkinitcpio.conf.d/osmium.conf", p.MkinitcpioConf()},
+	content := map[string]string{
+		"etc/vconsole.conf":                 p.VconsoleConf(),
+		"etc/mkinitcpio.conf.d/osmium.conf": p.MkinitcpioConf(),
+		"etc/crypttab":                      plan.Crypttab(u.LUKS),
 	}
-	if p.Encrypt {
-		files = append(files, struct{ rel, content string }{"etc/crypttab.initramfs", plan.CrypttabInitramfs(u.LUKS)})
-	}
-	for _, f := range files {
-		if err := in.writeFile(f.rel, f.content, 0o644); err != nil {
+	for _, rel := range in.preConfigured(p) {
+		mode := os.FileMode(0o644)
+		if rel == "etc/crypttab" {
+			mode = 0o600
+		}
+		if err := in.writeFile(rel, content[rel], mode); err != nil {
 			return err
 		}
 	}
@@ -65,12 +75,6 @@ func (in *Installer) configure(ctx context.Context, p plan.Plan, u UUIDs) error 
 		{"etc/hosts", p.Hosts(), 0o644},
 		{"etc/locale.gen", p.LocaleGen(), 0o644},
 		{"etc/locale.conf", p.LocaleConf(), 0o644},
-		{"etc/systemd/homed.conf.d/osmium.conf", plan.HomedConf(), 0o644},
-		{"etc/systemd/system/systemd-homed-firstboot.service.d/osmium.conf", plan.HomedFirstbootDropIn(), 0o644},
-		{"etc/sudoers.d/10-osmium-wheel", plan.SudoersWheel(), 0o440},
-		{"etc/systemd/zram-generator.conf", plan.ZramConf(), 0o644},
-		{"etc/pacman.d/mirrorlist", plan.Mirrorlist(), 0o644},
-		{"etc/snapper/configs/" + plan.SnapperConfigName, plan.SnapperRootConfig(), 0o640},
 		{"etc/conf.d/snapper", plan.SnapperConfD(), 0o644},
 	}
 	for _, f := range files {
@@ -78,10 +82,16 @@ func (in *Installer) configure(ctx context.Context, p plan.Plan, u UUIDs) error 
 			return err
 		}
 	}
-	for _, f := range plan.BootChainFiles() {
-		if err := in.writeSystemFile(f); err != nil {
-			return err
-		}
+	// snapper's root config starts as osmium-base's template.
+	tmpl, err := os.ReadFile(filepath.Join(in.target, plan.SnapperTemplate))
+	if err != nil {
+		return fmt.Errorf("read snapper template: %w", err)
+	}
+	if err := in.writeFile("etc/snapper/configs/"+plan.SnapperConfigName, string(tmpl), 0o640); err != nil {
+		return err
+	}
+	if err := in.configurePacman(ctx); err != nil {
+		return err
 	}
 	// snapper wants /.snapshots readable by root only; SYNC_ACL then
 	// grants the allowed groups access.
@@ -98,13 +108,14 @@ func (in *Installer) configure(ctx context.Context, p plan.Plan, u UUIDs) error 
 		return fmt.Errorf("generate locales: %w", err)
 	}
 
+	// Osmium's packages carry systemd preset files saying which units are
+	// on; on a new system every unit starts from the presets.
 	in.step(ctx, "Enabling services")
-	units := append(slices.Clone(plan.EnabledUnits), plan.BootChainUnits...)
-	if err := in.run.Run(ctx, "systemctl", append([]string{"--root=" + in.target, "enable"}, units...)...); err != nil {
-		return fmt.Errorf("enable units: %w", err)
+	if err := in.run.Run(ctx, "systemctl", "--root="+in.target, "preset-all"); err != nil {
+		return fmt.Errorf("apply systemd presets: %w", err)
 	}
-	if err := in.run.Run(ctx, "systemctl", append([]string{"--root=" + in.target, "mask"}, plan.MaskedUnits...)...); err != nil {
-		return fmt.Errorf("mask units: %w", err)
+	if err := in.run.Run(ctx, "systemctl", "--root="+in.target, "--global", "preset-all"); err != nil {
+		return fmt.Errorf("apply systemd user presets: %w", err)
 	}
 
 	// No root password: the first user (in wheel) administers via sudo.
@@ -128,13 +139,6 @@ func (in *Installer) installBootloader(ctx context.Context, p plan.Plan, u UUIDs
 	in.step(ctx, "Installing the Limine boot loader")
 	conf := plan.DefaultLimineConfig(p.KernelCmdline(u.Btrfs)).Render()
 	if err := in.writeFile(filepath.Join("boot", plan.LimineConfName), conf, 0o644); err != nil {
-		return err
-	}
-	tool, err := os.ReadFile(in.BootTool)
-	if err != nil {
-		return fmt.Errorf("read osmium-boot: %w", err)
-	}
-	if err := in.writeFile(plan.BootTool, string(tool), 0o755); err != nil {
 		return err
 	}
 	in.step(ctx, "Signing the boot loader for Secure Boot")
@@ -205,21 +209,27 @@ func (in *Installer) snapshot(ctx context.Context) error {
 	return nil
 }
 
-// writeSystemFile writes f into the target.
-func (in *Installer) writeSystemFile(f plan.SystemFile) error {
-	rel := strings.TrimPrefix(f.Path, "/")
-	if f.Symlink == "" {
-		return in.writeFile(rel, f.Content, os.FileMode(f.Mode))
+// configurePacman gives the new system the Osmium repository: a copy of
+// the one on the ISO at plan.RepoDir, listed in pacman.conf above [core].
+func (in *Installer) configurePacman(ctx context.Context) error {
+	in.step(ctx, "Adding the Osmium package repository")
+	dst := filepath.Join(in.target, plan.RepoDir)
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", dst, err)
 	}
-	path := filepath.Join(in.target, rel)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create directory for %s: %w", rel, err)
+	if err := in.run.Run(ctx, "cp", "-rT", "--preserve=mode,timestamps", in.RepoSource, dst); err != nil {
+		return fmt.Errorf("copy the Osmium repository: %w", err)
 	}
-	_ = os.Remove(path)
-	if err := os.Symlink(f.Symlink, path); err != nil {
-		return fmt.Errorf("symlink %s: %w", rel, err)
+	confPath := filepath.Join(in.target, "etc/pacman.conf")
+	stock, err := os.ReadFile(confPath)
+	if err != nil {
+		return fmt.Errorf("read pacman.conf: %w", err)
 	}
-	return nil
+	conf, err := plan.PacmanConf(string(stock))
+	if err != nil {
+		return err
+	}
+	return in.writeFile("etc/pacman.conf", conf, 0o644)
 }
 
 // BootEntriesNamed returns the boot numbers (e.g. "0003") of efibootmgr

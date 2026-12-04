@@ -59,30 +59,17 @@ var Subvolumes = []Subvolume{
 	{Name: "@snapshots", Mount: "/.snapshots"},
 }
 
-// Packages is the base set pacstrap installs.
-var Packages = []string{
-	"base", "linux", "linux-firmware", "amd-ucode", "intel-ucode",
-	"btrfs-progs", "cryptsetup", "dosfstools", "tpm2-tss",
-	"limine", "efibootmgr", "sbctl",
-	"snapper", "snap-pac",
-	"networkmanager", "sudo", "zram-generator",
-	"man-db", "nano", "less",
-}
+// Packages is what pacstrap installs, from the Osmium repository on the
+// ISO: osmium-base pulls in the base system and Osmium's configuration,
+// osmium-boot the Secure Boot chain and snapshot boot entries.
+var Packages = []string{"osmium-base", "osmium-boot"}
 
-// EnabledUnits are enabled in the installed system.
-var EnabledUnits = []string{
-	"NetworkManager.service",
-	"systemd-homed.service",
-	"systemd-homed-firstboot.service",
-	"systemd-timesyncd.service",
-	"fstrim.timer",
-	"snapper-cleanup.timer",
-}
+// BootTool is osmium-boot on the installed system (from its package).
+const BootTool = "/usr/bin/osmium-boot"
 
-// MaskedUnits are masked in the installed system. systemd-firstboot would
-// prompt for things the installer already set (and a root password, which
-// Osmium does not use).
-var MaskedUnits = []string{"systemd-firstboot.service"}
+// SnapshotHook is osmium-boot's mkinitcpio hook: it adds what booting a
+// read-only snapshot with systemd.volatile=overlay needs.
+const SnapshotHook = "osmium-snapshot"
 
 // PartitionPath returns the device path of partition n on disk, following
 // the kernel's naming: a "p" separator when the disk name ends in a digit
@@ -135,12 +122,12 @@ func Fstab(espUUID, btrfsUUID string) string {
 	return b.String()
 }
 
-// CrypttabInitramfs renders /etc/crypttab.initramfs, which mkinitcpio's
-// sd-encrypt hook copies into the initramfs. The TPM unlocks the volume;
-// if the TPM refuses (PCR 7 changed), systemd-cryptsetup asks for the
-// recovery key.
-func CrypttabInitramfs(luksUUID string) string {
-	return fmt.Sprintf("# Written by the Osmium installer.\n%s\tUUID=%s\tnone\ttpm2-device=auto,discard\n", MapperName, luksUUID)
+// Crypttab renders /etc/crypttab. x-initrd.attach makes mkinitcpio's
+// sd-encrypt hook copy the line into the initramfs, which unlocks root.
+// The TPM unlocks the volume; if the TPM refuses (PCR 7 changed),
+// systemd-cryptsetup asks for the recovery key.
+func Crypttab(luksUUID string) string {
+	return fmt.Sprintf("# Written by the Osmium installer.\n%s\tUUID=%s\tnone\ttpm2-device=auto,discard,x-initrd.attach\n", MapperName, luksUUID)
 }
 
 // KernelCmdline is the command line Limine passes to the kernel.
@@ -162,7 +149,7 @@ func (p Plan) MkinitcpioHooks() []string {
 	if p.Encrypt {
 		hooks = append(hooks, "sd-encrypt")
 	}
-	return append(hooks, "filesystems", "fsck")
+	return append(hooks, SnapshotHook, "filesystems", "fsck")
 }
 
 // MkinitcpioConf renders /etc/mkinitcpio.conf.d/osmium.conf.
@@ -198,33 +185,4 @@ func charset(locale string) string {
 // Hosts renders /etc/hosts.
 func (p Plan) Hosts() string {
 	return fmt.Sprintf("127.0.0.1\tlocalhost\n::1\t\tlocalhost\n127.0.1.1\t%s.localdomain\t%s\n", p.Hostname, p.Hostname)
-}
-
-// HomedConf renders /etc/systemd/homed.conf.d/osmium.conf. LUKS must be
-// set explicitly: homed's automatic choice picks "subvolume" when /home is
-// already on an encrypted device, which it is on the TPM path.
-func HomedConf() string {
-	return "# Written by the Osmium installer.\n[Home]\nDefaultStorage=luks\nDefaultFileSystemType=btrfs\n"
-}
-
-// HomedFirstbootDropIn overrides systemd-homed-firstboot.service so the
-// user created at first boot gets online discard (homed.conf has no
-// setting for it) and wheel membership (for sudo), and so first boot
-// cannot finish without a user: homectl firstboot accepts an empty name
-// as "skip", and with root locked that would leave a machine nobody can
-// log in to. The prompt repeats until homed manages at least one home.
-func HomedFirstbootDropIn() string {
-	return `# Written by the Osmium installer.
-[Service]
-ExecStart=
-ExecStart=/bin/sh -c 'until homectl list --no-legend 2>/dev/null | grep -q .; do homectl firstboot --prompt-new-user --prompt-shell=no --prompt-groups=no --mute-console=yes --luks-discard=yes --member-of=wheel || sleep 2; homectl list --no-legend 2>/dev/null | grep -q . || echo "Osmium needs a user account to finish setting up."; done'
-`
-}
-
-// SudoersWheel renders /etc/sudoers.d/10-osmium-wheel.
-func SudoersWheel() string { return "%wheel ALL=(ALL:ALL) ALL\n" }
-
-// ZramConf renders /etc/systemd/zram-generator.conf. Swap is zram only.
-func ZramConf() string {
-	return "[zram0]\nzram-size = min(ram / 2, 8192)\ncompression-algorithm = zstd\n"
 }

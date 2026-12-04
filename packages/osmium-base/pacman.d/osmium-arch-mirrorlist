@@ -1,0 +1,12 @@
+# Osmium's Arch mirror list, used for [core] and [extra] (owned by
+# osmium-base; your edits are kept and a new version arrives as .pacnew).
+# pacman moves on to the next server when one fails or is caught mid-sync,
+# so keep several. Arch's own mirrors first (geo-routed, the Fastly CDN,
+# regional), then two independent tier-1-fed mirrors.
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://losangeles.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://frankfurt.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://london.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://arch.mirror.constant.com/$repo/os/$arch
+Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch

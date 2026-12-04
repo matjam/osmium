@@ -39,7 +39,14 @@ var (
 	// ErrNotSetupMode means keys cannot be enrolled until the firmware is
 	// put in Setup Mode.
 	ErrNotSetupMode = errors.New("the firmware is not in Setup Mode")
+	// ErrNoBootConfig means there is no limine.conf yet: the package is
+	// being installed before the installer has set up the boot loader.
+	ErrNoBootConfig = errors.New("no limine.conf on the ESP yet")
 )
+
+// CrypttabPath is where the root LUKS volume is listed (with
+// x-initrd.attach, so mkinitcpio copies the line into the initramfs).
+const CrypttabPath = "etc/crypttab"
 
 // Tool operates on a system whose file system root is Root (normally "/")
 // with the ESP mounted at Root/boot.
@@ -51,11 +58,12 @@ type Tool struct {
 	out       io.Writer
 	hashFile  func(string) (string, error)
 	sbctlKeys func(context.Context) (bool, error)
+	freeSpace func(string) (int64, error)
 }
 
 // New returns a Tool for the running system.
 func New(run Runner, log *slog.Logger, out io.Writer) *Tool {
-	t := &Tool{Root: "/", EFIVars: EFIVarsDir, run: run, log: log, out: out, hashFile: HashFile}
+	t := &Tool{Root: "/", EFIVars: EFIVarsDir, run: run, log: log, out: out, hashFile: HashFile, freeSpace: statfsFree}
 	t.sbctlKeys = t.sbctlInstalled
 	return t
 }
@@ -87,10 +95,10 @@ func (t *Tool) lock() (unlock func(), err error) {
 }
 
 // Update brings the boot chain in line with the files on the ESP: it
-// rehashes every path in limine.conf, installs a fresh copy of Limine at
-// each location with the config's hash enrolled, and signs the copies when
-// sbctl keys exist. It is idempotent; limine.conf is rewritten only when
-// a hash changed.
+// regenerates the snapshot entries (see snapshots.go), rehashes every path
+// in limine.conf, installs a fresh copy of Limine at each location with
+// the config's hash enrolled, and signs the copies when sbctl keys exist.
+// It is idempotent; limine.conf is rewritten only when it changed.
 func (t *Tool) Update(ctx context.Context) error {
 	unlock, err := t.lock()
 	if err != nil {
@@ -100,10 +108,28 @@ func (t *Tool) Update(ctx context.Context) error {
 
 	confPath := t.esp(plan.LimineConfName)
 	old, err := os.ReadFile(confPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNoBootConfig
+	}
 	if err != nil {
 		return fmt.Errorf("read limine.conf: %w", err)
 	}
-	conf, err := Rehash(string(old), func(rel string) (string, error) { return t.hashFile(t.esp(rel)) })
+	conf := string(old)
+
+	// A failure here costs the snapshot entries, never the main entry:
+	// the old block stays and nothing is pruned.
+	var keep map[string]bool
+	if cfg, err := LoadBootConfig(t.Root); err != nil {
+		t.log.WarnContext(ctx, "snapshot entries left as they were", "err", err)
+	} else if entries, k, err := t.syncSnapshots(cfg); err != nil {
+		t.log.WarnContext(ctx, "snapshot entries left as they were", "err", err)
+	} else if main, ok := MainCmdline(conf); !ok && len(entries) > 0 {
+		t.log.WarnContext(ctx, "no main entry with a cmdline in limine.conf; snapshot entries left as they were")
+	} else {
+		conf, keep = ReplaceSnapshotBlock(conf, SnapshotBlock(entries, main)), k
+	}
+
+	conf, err = Rehash(conf, func(rel string) (string, error) { return t.hashFile(t.esp(rel)) })
 	if err != nil {
 		return fmt.Errorf("hash boot files in %s: %w", confPath, err)
 	}
@@ -111,7 +137,7 @@ func (t *Tool) Update(ctx context.Context) error {
 		if err := writeAtomic(confPath, []byte(conf)); err != nil {
 			return err
 		}
-		t.say("osmium-boot: updated file hashes in %s", confPath)
+		t.say("osmium-boot: updated %s", confPath)
 	}
 	confHash := HashBytes([]byte(conf))
 
@@ -147,6 +173,15 @@ func (t *Tool) Update(ctx context.Context) error {
 		}
 	}
 	syscall.Sync()
+	if keep != nil {
+		// limine.conf and the enrolled hash no longer name these files.
+		if err := t.prunePool(keep); err != nil {
+			t.log.WarnContext(ctx, "cannot delete unused snapshot boot files", "err", err)
+		}
+	}
+	if n := countEntries(conf); n > 0 {
+		t.say("osmium-boot: %d snapshot boot entries", n)
+	}
 	if sign {
 		t.say("osmium-boot: Limine installed with the config hash enrolled and signed for Secure Boot")
 	} else {
@@ -248,7 +283,7 @@ func (t *Tool) EnrollKeys(ctx context.Context, reseal bool) (bool, error) {
 
 // tpmRootDevice returns the root LUKS device if it has a TPM2 slot, or "".
 func (t *Tool) tpmRootDevice(ctx context.Context) (string, error) {
-	dev, err := LUKSDeviceFromCrypttab(t.path("etc/crypttab.initramfs"), plan.MapperName)
+	dev, err := LUKSDeviceFromCrypttab(t.path(CrypttabPath), plan.MapperName)
 	if err != nil || dev == "" {
 		return "", err
 	}

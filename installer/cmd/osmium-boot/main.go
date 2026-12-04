@@ -2,7 +2,8 @@
 // consistent. It runs from pacman and mkinitcpio hooks and at boot; the
 // user runs it (as osmium-secureboot-enroll) to enrol keys into firmware.
 //
-//	osmium-boot update        rehash limine.conf, re-enrol and re-sign Limine
+//	osmium-boot update        regenerate snapshot entries, rehash limine.conf,
+//	                          re-enrol and re-sign Limine
 //	osmium-boot setup         create sbctl keys if missing, then update
 //	osmium-boot enroll-keys   enrol keys into firmware in Setup Mode
 //	osmium-boot reseal-tpm    seal the disk key to PCR 7 once Secure Boot is on
@@ -24,7 +25,8 @@ import (
 
 const usage = `usage: osmium-boot <command>
 
-  update        rehash limine.conf, re-enrol its hash into Limine, re-sign Limine
+  update        regenerate snapshot entries, rehash limine.conf, re-enrol its
+                hash into Limine, re-sign Limine
   setup         create Secure Boot keys if missing, then update
   enroll-keys   enrol this machine's Secure Boot keys (and Microsoft's) into
                 firmware that is in Setup Mode [--no-reseal]
@@ -53,7 +55,14 @@ func run(ctx context.Context, cmd string, args []string) error {
 	}
 	switch cmd {
 	case "update":
-		return t.Update(ctx)
+		err := t.Update(ctx)
+		if errors.Is(err, boot.ErrNoBootConfig) {
+			// Installed by pacstrap before the installer wrote
+			// limine.conf: the installer runs setup itself.
+			fmt.Println("osmium-boot: no limine.conf yet, nothing to update")
+			return nil
+		}
+		return err
 	case "setup":
 		return t.Setup(ctx)
 	case "enroll-keys":

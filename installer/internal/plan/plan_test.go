@@ -93,8 +93,8 @@ func TestFstab(t *testing.T) {
 }
 
 func TestCrypttab(t *testing.T) {
-	got := CrypttabInitramfs("abcd")
-	if !strings.Contains(got, "root\tUUID=abcd\tnone\ttpm2-device=auto,discard\n") {
+	got := Crypttab("abcd")
+	if !strings.Contains(got, "root\tUUID=abcd\tnone\ttpm2-device=auto,discard,x-initrd.attach\n") {
 		t.Errorf("crypttab = %q", got)
 	}
 }
@@ -124,8 +124,8 @@ func TestMkinitcpio(t *testing.T) {
 		p    Plan
 		want string
 	}{
-		{"encrypted", Plan{Encrypt: true}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck)\n"},
-		{"plain", Plan{}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)\n"},
+		{"encrypted", Plan{Encrypt: true}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt osmium-snapshot filesystems fsck)\n"},
+		{"plain", Plan{}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block osmium-snapshot filesystems fsck)\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,13 +146,7 @@ func TestSmallFiles(t *testing.T) {
 		{"locale.gen", p.LocaleGen(), "en_US.UTF-8 UTF-8\n"},
 		{"locale.gen latin1", Plan{Locale: "de_DE"}.LocaleGen(), "de_DE ISO-8859-1\n"},
 		{"hosts", p.Hosts(), "127.0.1.1\tbox.localdomain\tbox\n"},
-		{"homed storage", HomedConf(), "DefaultStorage=luks\n"},
-		{"homed fs", HomedConf(), "DefaultFileSystemType=btrfs\n"},
-		{"firstboot discard", HomedFirstbootDropIn(), "--luks-discard=yes"},
-		{"firstboot wheel", HomedFirstbootDropIn(), "--member-of=wheel"},
-		{"firstboot reset", HomedFirstbootDropIn(), "ExecStart=\n"},
-		{"sudoers", SudoersWheel(), "%wheel ALL=(ALL:ALL) ALL\n"},
-		{"zram", ZramConf(), "[zram0]\n"},
+		{"snapper conf.d", SnapperConfD(), "SNAPPER_CONFIGS=\"root\"\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

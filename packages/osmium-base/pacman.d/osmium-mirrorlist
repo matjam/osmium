@@ -1,0 +1,5 @@
+# Servers for the [osmium] repository (owned by osmium-base).
+# Provisional: until the repository has a web host, this is the local copy
+# the installer made from the ISO, so it only changes when you put a newer
+# repository there. Moving to a web host replaces this line.
+Server = file:///var/lib/osmium/repo

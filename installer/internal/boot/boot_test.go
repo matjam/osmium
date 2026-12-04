@@ -155,7 +155,7 @@ func TestReadFirmware(t *testing.T) {
 
 func TestLUKSDeviceFromCrypttab(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "crypttab.initramfs")
+	p := filepath.Join(dir, "crypttab")
 	os.WriteFile(p, []byte("# Written by the Osmium installer.\n#root UUID=old none\nswap /dev/sdb2 none\nroot\tUUID=1234-abcd\tnone\ttpm2-device=auto,discard\n"), 0o644)
 	got, err := LUKSDeviceFromCrypttab(p, "root")
 	if err != nil || got != "/dev/disk/by-uuid/1234-abcd" {
@@ -391,7 +391,7 @@ func TestEnrollKeys(t *testing.T) {
 			writeVars(t, tool.EFIVars, tt.vars)
 			if tt.crypttab {
 				os.MkdirAll(filepath.Join(tool.Root, "etc"), 0o755)
-				os.WriteFile(filepath.Join(tool.Root, "etc/crypttab.initramfs"), []byte("root UUID=1234 none tpm2-device=auto\n"), 0o644)
+				os.WriteFile(filepath.Join(tool.Root, "etc/crypttab"), []byte("root UUID=1234 none tpm2-device=auto,discard,x-initrd.attach\n"), 0o644)
 			}
 			pending, err := tool.EnrollKeys(context.Background(), tt.reseal)
 			if !errors.Is(err, tt.wantErr) {

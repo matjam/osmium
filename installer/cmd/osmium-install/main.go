@@ -43,12 +43,7 @@ func main() {
 	flag.StringVar(&o.target, "target", defaultTarget, "mount point for the new system")
 	flag.BoolVar(&o.iKnow, "i-know-what-im-doing", false, "allow running outside the Osmium live ISO (loop devices only)")
 	flag.BoolVar(&o.dryRun, "dry-run", false, "validate the answers file and print the plan; change nothing")
-	printMirrors := flag.Bool("print-mirrorlist", false, "print the pacman mirror list Osmium uses and exit")
 	flag.Parse()
-	if *printMirrors {
-		fmt.Print(plan.Mirrorlist())
-		return
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, o)
@@ -95,7 +90,6 @@ func run(ctx context.Context, o options) error {
 			return install.Result{}, err
 		}
 		in := install.New(runner, log, o.target, "/run")
-		in.BootTool = bootTool()
 		in.Progress = progress
 		p := planFor(a, encrypt)
 		log.InfoContext(ctx, "plan", "disk", p.Disk, "hostname", p.Hostname, "timezone", p.Timezone, "keymap", p.Keymap, "encrypt", p.Encrypt)
@@ -130,18 +124,6 @@ func run(ctx context.Context, o options) error {
 		return runner.Run(context.WithoutCancel(ctx), "systemctl", "reboot")
 	}
 	return nil
-}
-
-// bootTool finds osmium-boot next to this executable (a development build
-// shipped alongside the installer), falling back to the live ISO's copy.
-func bootTool() string {
-	if exe, err := os.Executable(); err == nil {
-		p := filepath.Join(filepath.Dir(exe), "osmium-boot")
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	return plan.BootTool
 }
 
 func planFor(a answers.Answers, encrypt bool) plan.Plan {

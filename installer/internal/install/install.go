@@ -53,8 +53,9 @@ type Installer struct {
 	log    *slog.Logger
 	target string // mount point of the new system, normally /mnt
 	keyDir string // tmpfs directory for the temporary LUKS key file
-	// BootTool is the osmium-boot binary copied into the new system.
-	BootTool string
+	// RepoSource is the Osmium repository the live system installs from;
+	// it is copied into the new system (see plan.RepoDir).
+	RepoSource string
 	// EFIVars is where efivarfs is mounted.
 	EFIVars string
 	// Progress, if set, is called with a short description as each step
@@ -65,7 +66,7 @@ type Installer struct {
 // New returns an installer that mounts the new system at target.
 func New(run Runner, log *slog.Logger, target, keyDir string) *Installer {
 	return &Installer{run: run, log: log, target: target, keyDir: keyDir,
-		BootTool: plan.BootTool, EFIVars: boot.EFIVarsDir}
+		RepoSource: plan.RepoDir, EFIVars: boot.EFIVarsDir}
 }
 
 func (in *Installer) step(ctx context.Context, s string) {
@@ -114,6 +115,11 @@ func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err 
 	if err := in.run.Run(ctx, "pacstrap", args...); err != nil {
 		return res, fmt.Errorf("pacstrap: %w", err)
 	}
+	// Files written before pacstrap that a package also ships (crypttab)
+	// were kept, and the package's copy left as .pacnew.
+	for _, f := range in.preConfigured(p) {
+		_ = os.Remove(filepath.Join(in.target, f+".pacnew"))
+	}
 	if err := in.configure(ctx, p, uuids); err != nil {
 		return res, err
 	}
@@ -138,6 +144,10 @@ func (in *Installer) Install(ctx context.Context, p plan.Plan) (res Result, err 
 	}
 	if err := in.snapshot(ctx); err != nil {
 		return res, err
+	}
+	in.step(ctx, "Adding the snapshot to the boot menu")
+	if err := in.chroot(ctx, plan.BootTool, "update"); err != nil {
+		return res, fmt.Errorf("refresh the boot chain: %w", err)
 	}
 	in.step(ctx, "Unmounting")
 	if err := in.unmount(ctx, p); err != nil {

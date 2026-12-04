@@ -104,11 +104,22 @@ func (f *fakeRunner) record(name string, args []string) string {
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) error {
 	f.record(name, args)
 	if name == "pacstrap" {
-		// pacstrap would install Limine and a machine-id.
-		efi := filepath.Join(f.target, plan.LimineEFISource)
-		os.MkdirAll(filepath.Dir(efi), 0o755)
-		os.WriteFile(efi, []byte("MZ-limine"), 0o644)
-		os.WriteFile(filepath.Join(f.target, "etc/machine-id"), []byte("abc\n"), 0o444)
+		// pacstrap would install Limine, a machine-id, pacman's stock
+		// pacman.conf, osmium-base's snapper template, and systemd's
+		// crypttab as .pacnew next to the installer's.
+		for rel, content := range map[string]string{
+			plan.LimineEFISource: "MZ-limine",
+			"etc/machine-id":     "abc\n",
+			"etc/pacman.conf":    "[options]\nSigLevel = Required DatabaseOptional\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n",
+			plan.SnapperTemplate: "SUBVOLUME=\"/\"\nALLOW_GROUPS=\"wheel\"\n",
+		} {
+			p := filepath.Join(f.target, rel)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(content), 0o644)
+		}
+		if _, err := os.Stat(filepath.Join(f.target, "etc/crypttab")); err == nil {
+			os.WriteFile(filepath.Join(f.target, "etc/crypttab.pacnew"), []byte("# stock\n"), 0o644)
+		}
 	}
 	return nil
 }
@@ -157,8 +168,7 @@ func TestInstall(t *testing.T) {
 			target, keyDir := t.TempDir(), t.TempDir()
 			fr := &fakeRunner{target: target}
 			in := New(fr, slog.New(slog.NewTextHandler(io.Discard, nil)), target, keyDir)
-			in.BootTool = filepath.Join(t.TempDir(), "osmium-boot")
-			os.WriteFile(in.BootTool, []byte("ELF-osmium-boot"), 0o755)
+			in.RepoSource = "/live/repo"
 			in.EFIVars = fakeEFIVars(t, false, tt.setupMode)
 			var steps []string
 			in.Progress = func(s string) { steps = append(steps, s) }
@@ -214,7 +224,7 @@ func TestInstall(t *testing.T) {
 				if fr.index("cryptsetup luksRemoveKey") < seal {
 					t.Error("temporary key removed before TPM2 enrolment")
 				}
-				if enrolled && seal < fr.index("arch-chroot "+target+" /usr/local/bin/osmium-boot enroll-keys") {
+				if enrolled && seal < fr.index("arch-chroot "+target+" /usr/bin/osmium-boot enroll-keys") {
 					t.Error("TPM2 sealed before the Secure Boot keys were enrolled")
 				}
 				marker, err := os.ReadFile(filepath.Join(target, "var/lib/osmium/tpm-reseal-pending"))
@@ -227,9 +237,12 @@ func TestInstall(t *testing.T) {
 				if res.SecureBoot.Enrolled != enrolled || !res.SecureBoot.Capable {
 					t.Errorf("secure boot result = %+v", res.SecureBoot)
 				}
-				ct, err := os.ReadFile(filepath.Join(target, "etc/crypttab.initramfs"))
-				if err != nil || !strings.Contains(string(ct), "UUID=uuid-of-vda2") {
-					t.Errorf("crypttab.initramfs = %q, %v", ct, err)
+				ct, err := os.ReadFile(filepath.Join(target, "etc/crypttab"))
+				if err != nil || !strings.Contains(string(ct), "UUID=uuid-of-vda2") || !strings.Contains(string(ct), "x-initrd.attach") {
+					t.Errorf("crypttab = %q, %v", ct, err)
+				}
+				if st, err := os.Stat(filepath.Join(target, "etc/crypttab")); err != nil || st.Mode().Perm() != 0o600 {
+					t.Errorf("crypttab mode = %v, %v", st, err)
 				}
 			} else {
 				if res.RecoveryKey != "" || res.Encrypted {
@@ -241,8 +254,8 @@ func TestInstall(t *testing.T) {
 				if !fr.has("mkfs.btrfs --force --label osmium /dev/vda2") {
 					t.Error("btrfs not on the raw partition")
 				}
-				if _, err := os.Stat(filepath.Join(target, "etc/crypttab.initramfs")); err == nil {
-					t.Error("crypttab.initramfs written without encryption")
+				if b, err := os.ReadFile(filepath.Join(target, "etc/crypttab")); err == nil {
+					t.Errorf("crypttab written without encryption: %q", b)
 				}
 			}
 
@@ -260,36 +273,21 @@ func TestInstall(t *testing.T) {
 			}
 			// Secure Boot: keys and signed Limine always, enrolment only
 			// in Setup Mode, and never with the TPM step of enroll-keys.
-			if !fr.has("arch-chroot " + target + " /usr/local/bin/osmium-boot setup") {
+			if !fr.has("arch-chroot " + target + " /usr/bin/osmium-boot setup") {
 				t.Error("osmium-boot setup not run")
 			}
-			enroll := "arch-chroot " + target + " /usr/local/bin/osmium-boot enroll-keys --no-reseal"
+			enroll := "arch-chroot " + target + " /usr/bin/osmium-boot enroll-keys --no-reseal"
 			if fr.has(enroll) != enrolled {
 				t.Errorf("enroll-keys run = %v, want %v", fr.has(enroll), enrolled)
 			}
-			if b, err := os.ReadFile(filepath.Join(target, "usr/local/bin/osmium-boot")); err != nil || string(b) != "ELF-osmium-boot" {
-				t.Errorf("osmium-boot not copied: %q, %v", b, err)
+			if _, err := os.Stat(filepath.Join(target, "etc/crypttab.pacnew")); err == nil {
+				t.Error("crypttab.pacnew left behind")
 			}
 			if !fr.has("efibootmgr --quiet --create --disk /dev/vda --part 1 --label Osmium --loader \\EFI\\limine\\BOOTX64.EFI") {
 				t.Errorf("firmware boot entry not created for EFI/limine: %v", fr.cmds)
 			}
-			for _, f := range plan.BootChainFiles() {
-				st, err := os.Lstat(filepath.Join(target, f.Path))
-				if err != nil {
-					t.Errorf("boot chain file %s: %v", f.Path, err)
-					continue
-				}
-				if f.Symlink != "" {
-					if dst, _ := os.Readlink(filepath.Join(target, f.Path)); dst != f.Symlink {
-						t.Errorf("%s -> %q, want %q", f.Path, dst, f.Symlink)
-					}
-				} else if st.Mode().Perm() != os.FileMode(f.Mode) {
-					t.Errorf("%s mode %v, want %o", f.Path, st.Mode().Perm(), f.Mode)
-				}
-			}
-
 			// Snapper, and the first snapshot after everything else.
-			if b, err := os.ReadFile(filepath.Join(target, "etc/snapper/configs/root")); err != nil || !strings.Contains(string(b), `SUBVOLUME="/"`) {
+			if b, err := os.ReadFile(filepath.Join(target, "etc/snapper/configs/root")); err != nil || !strings.Contains(string(b), `SUBVOLUME="/"`) || !strings.Contains(string(b), "wheel") {
 				t.Errorf("snapper config = %q, %v", b, err)
 			}
 			if b, err := os.ReadFile(filepath.Join(target, "etc/conf.d/snapper")); err != nil || !strings.Contains(string(b), `SNAPPER_CONFIGS="root"`) {
@@ -302,8 +300,17 @@ func TestInstall(t *testing.T) {
 			if snap < 0 || snap < fr.index("cryptsetup luksRemoveKey") || snap > fr.index("umount --recursive") {
 				t.Error("first snapshot not taken at the end of the install")
 			}
-			if b, err := os.ReadFile(filepath.Join(target, "etc/pacman.d/mirrorlist")); err != nil || string(b) != plan.Mirrorlist() {
-				t.Errorf("mirrorlist = %q, %v", b, err)
+			// Its boot entry: osmium-boot update after the snapshot.
+			if upd := fr.index("arch-chroot " + target + " /usr/bin/osmium-boot update"); upd < snap || upd > fr.index("umount --recursive") {
+				t.Error("boot entries not refreshed after the first snapshot")
+			}
+			// The Osmium repository: copied from the live system, listed first.
+			if !fr.has("cp -rT --preserve=mode,timestamps /live/repo " + filepath.Join(target, plan.RepoDir)) {
+				t.Errorf("repository not copied: %v", fr.cmds)
+			}
+			if b, err := os.ReadFile(filepath.Join(target, "etc/pacman.conf")); err != nil ||
+				!strings.Contains(string(b), "[osmium]\nInclude = /etc/pacman.d/osmium-mirrorlist\n\n[core]\nInclude = /etc/pacman.d/osmium-arch-mirrorlist\n") {
+				t.Errorf("pacman.conf = %q, %v", b, err)
 			}
 
 			lc, err := os.ReadFile(filepath.Join(target, "boot/limine.conf"))
@@ -320,15 +327,12 @@ func TestInstall(t *testing.T) {
 			if lt, err := os.Readlink(filepath.Join(target, "etc/localtime")); err != nil || lt != "/usr/share/zoneinfo/Europe/London" {
 				t.Errorf("localtime = %q, %v", lt, err)
 			}
-			if st, err := os.Stat(filepath.Join(target, "etc/sudoers.d/10-osmium-wheel")); err != nil || st.Mode().Perm() != 0o440 {
-				t.Errorf("sudoers drop-in mode = %v, %v", st, err)
-			}
-			for _, c := range []string{"systemctl --root=" + target + " enable", "systemctl --root=" + target + " mask systemd-firstboot.service", "arch-chroot " + target + " locale-gen"} {
+			for _, c := range []string{"systemctl --root=" + target + " preset-all", "systemctl --root=" + target + " --global preset-all", "arch-chroot " + target + " locale-gen"} {
 				if !fr.has(c) {
 					t.Errorf("missing command %q", c)
 				}
 			}
-			if !fr.has("pacstrap -K " + target + " base linux") {
+			if !fr.has("pacstrap -K " + target + " osmium-base osmium-boot") {
 				t.Error("pacstrap not run")
 			}
 			if fr.index("pacstrap") > fr.index("arch-chroot") {
