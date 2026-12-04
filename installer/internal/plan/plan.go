@@ -65,7 +65,11 @@ var Subvolumes = []Subvolume{
 // osmium-desktop Hyprland, DankMaterialShell and the greeter, and
 // osmium-apps the applications. The system boots to graphical.target
 // (systemd's default), where osmium-desktop's preset enables greetd.
-var Packages = []string{"osmium-base", "osmium-boot", "osmium-desktop", "osmium-apps"}
+// pipewire-jack is named explicitly because pacman only prefers a
+// provider that is itself a target: ffmpeg and cava depend on "jack",
+// and without it pacman picks jack2, which conflicts with the
+// pipewire-jack that osmium-desktop depends on.
+var Packages = []string{"osmium-base", "osmium-boot", "osmium-desktop", "osmium-apps", "pipewire-jack"}
 
 // BootTool is osmium-boot on the installed system (from its package).
 const BootTool = "/usr/bin/osmium-boot"
