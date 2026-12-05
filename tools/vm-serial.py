@@ -763,12 +763,15 @@ def check_desktop(s, sudo, q, shots, user, password):
     # window opens). If a trial run shows that, apps started from now on
     # render OpenGL in software; Hyprland and DMS keep the GPU. Real
     # hardware needs none of this.
-    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout 30 ghostty --gtk-single-instance=false 2>&1 | grep -E 'BadMatch|loaded OpenGL' | tail -n 5", 90)
+    rc, out = s.run(f"{env} WAYLAND_DISPLAY=wayland-1 timeout -s KILL 30 ghostty --gtk-single-instance=false 2>&1 | grep -E 'BadMatch|loaded OpenGL' | tail -n 5", 90)
     print(out.strip())
     if "BadMatch" in out:
         print("virgl offers no OpenGL 4.3 here: apps render in software")
         s.run(f"{env} systemctl --user set-environment LIBGL_ALWAYS_SOFTWARE=1; "
               f"{env} dbus-update-activation-environment --systemd LIBGL_ALWAYS_SOFTWARE=1")
+    # A Ghostty left from the probe would take the next window (Ghostty is
+    # single-instance) and fail the same way.
+    s.run("pkill -KILL -x ghostty; sleep 1")
     q.keys("meta_l-ret")
     for _ in range(20):  # the first start builds font caches
         time.sleep(3)
