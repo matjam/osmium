@@ -771,7 +771,8 @@ def check_desktop(s, sudo, q, shots, user, password):
               f"{env} dbus-update-activation-environment --systemd LIBGL_ALWAYS_SOFTWARE=1")
     # A Ghostty left from the probe would take the next window (Ghostty is
     # single-instance) and fail the same way.
-    s.run("pkill -KILL -x ghostty; sleep 1")
+    s.run(f"{env} systemctl --user stop app-com.mitchellh.ghostty.service; pkill -KILL -x ghostty; sleep 1; "
+          f"{env} systemctl --user reset-failed")
     q.keys("meta_l-ret")
     for _ in range(20):  # the first start builds font caches
         time.sleep(3)
