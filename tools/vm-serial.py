@@ -704,6 +704,13 @@ def check_desktop(s, sudo, q, shots, user, password):
     print(out.strip())
     ok &= check("hyprctl reaches the user's Hyprland", rc == 0 and "Hyprland" in out and "Monitor" in out, out)
     ok &= check("Hyprland reports no config errors", "rror" not in out.split("Monitor", 1)[-1].split("\n", 3)[-1] or "no errors" in out.lower(), out)
+    # The config as a new account has it on its first login, before DMS
+    # has written ~/.config/hypr/dms: Hyprland must find no errors in it
+    # (a failed require would show the error bar and skip the rest).
+    rc, out = s.run("rm -rf /tmp/osm-hy && cp -a ~/.config/hypr /tmp/osm-hy && rm -rf /tmp/osm-hy/dms && "
+                    "Hyprland --verify-config -c /tmp/osm-hy/hyprland.lua 2>&1 | sed -n '/Config parsing result/,$p'; rm -rf /tmp/osm-hy")
+    ok &= check("Hyprland's config has no errors before DMS writes its files (first login)",
+                "config ok" in out, out)
     rc, out = s.run(f"{hypr} layers | grep -c 'namespace: dms' ; {hypr} layers | grep -o 'namespace: [a-z:-]*' | sort -u | head -20")
     print(out.strip())
     ok &= check("DMS draws its bar and wallpaper (layer surfaces)", re.search(r"namespace: dms", out) is not None, out)

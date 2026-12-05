@@ -6,6 +6,23 @@
 -- Colours come from DankMaterialShell (dms/colors.lua, generated from the
 -- wallpaper), so none are set here.
 
+-- DankMaterialShell writes ~/.config/hypr/dms/*.lua when it first runs,
+-- which is after Hyprland has read its config on an account's first
+-- login. Until then hyprland.lua's require("dms.*") lines would fail and
+-- stop the rest of the config loading (monitors.lua, the user's own
+-- settings). This searcher, tried after Lua's own, stands in an empty
+-- module for a dms.* file that doesn't exist yet. DMS writing the file
+-- makes Hyprland reload, which then reads it. A dms file that exists but
+-- has an error is still reported.
+table.insert(package.searchers, function(name)
+	if name:match("^dms%.") then
+		return function()
+			return true
+		end, name
+	end
+	return "\n\tno empty stand-in for " .. name .. " (only dms.* files have one)"
+end)
+
 -- Monitors: Hyprland picks each display's preferred mode and places it
 -- automatically. A machine's own layout goes in ~/.config/hypr/monitors.lua
 -- (or DMS's Displays page, which writes ~/.config/hypr/dms/outputs.lua).
