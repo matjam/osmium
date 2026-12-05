@@ -3,7 +3,7 @@
 pkgname=osmium-apps
 pkgver=0
 pkgrel=1
-pkgdesc='Osmium applications: terminal, browser, files, viewers, utilities, terminal tools, printing, Flatpak, firmware updates'
+pkgdesc='Osmium applications: terminal, browser, files, viewers, office, utilities, terminal tools, printing, Flatpak, firmware updates'
 arch=(any)
 license=('LicenseRef-Osmium')
 options=(!debug)
@@ -21,6 +21,12 @@ depends=(
   # .local names resolved through nss-mdns.
   cups cups-browsed cups-filters ghostscript system-config-printer
   avahi nss-mdns
+
+  # Office: LibreOffice Fresh with US English spelling and hyphenation,
+  # and fonts metric-compatible with Arial, Times New Roman and Courier New
+  # (Liberation) and Calibri and Cambria (Carlito, Caladea), so Office
+  # documents keep their line and page breaks.
+  libreoffice-fresh hunspell-en_us hyphen-en ttf-liberation ttf-carlito ttf-caladea
 
   flatpak fwupd
 

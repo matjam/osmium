@@ -45,8 +45,9 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   `osmium-config-hyprland`: it only makes sense together with the shell.)
 - `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
   and thumbnailers), Papers, Loupe, Showtime, File Roller, Text Editor,
-  Calculator, Disks, CUPS with cups-browsed, avahi and nss-mdns,
-  system-config-printer, Flatpak and fwupd; and terminal tools:
+  Calculator, Disks, LibreOffice (see "Office" below), CUPS with
+  cups-browsed, avahi and nss-mdns, system-config-printer, Flatpak and
+  fwupd; and terminal tools:
   fastfetch, btop, nvtop, yazi, lazygit, eza, bat, fd, ripgrep, fzf,
   zoxide, tealdeer, duf and dust.
 - `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
@@ -256,6 +257,21 @@ Cascadia Code Nerd Fonts and the Nerd Font symbols;
 way, by a link in `conf.default`) makes Noto Color Emoji the emoji
 fallback of every generic family and JetBrains Mono the monospace font.
 
+Office: LibreOffice Fresh (Arch's current feature branch, for the newest
+Office import filters), with US English spelling (hunspell-en_us) and
+hyphenation (hyphen-en); other languages are a `hunspell-*` or
+`libreoffice-fresh-*` package away. Liberation, Carlito and Caladea are
+metric-compatible with Arial, Times New Roman and Courier New, and with
+Calibri and Cambria (fontconfig's aliases map the names), so Office
+documents keep their line and page breaks. It fits the desktop without
+being told: under Hyprland it picks its GTK 3 plugin, so it wears DMS's
+adw-gtk3 colours and dark mode, and from the dark theme it picks the Sifr
+Dark icons (what it gives GNOME in dark mode). Osmium only turns off the
+Tip of the Day, in `/usr/lib/libreoffice/share/registry/osmium.xcd`
+(LibreOffice reads every `.xcd` there as its defaults, below the user's
+own settings). LibreOffice's one-time Welcome dialog stays: it is where
+the tabbed interface and the appearance are chosen.
+
 ### How your desktop configuration is layered
 
 Hyprland 0.57 reads only Lua (`~/.config/hypr/hyprland.lua`). A new
@@ -404,7 +420,10 @@ serial console (Hyprland and DMS for the user, the homed home, the login
 keyring unlocked, portals, PipeWire, fonts, printing and other services, no
 failed units), opens a terminal, Nautilus, the launcher and the keybind
 cheat sheet through their keybindings and saves a screendump of each in
-`work/vm/desktop/shots/`. QEMU's `screendump` cannot read a GL scanout, so
+`work/vm/desktop/shots/`. It also converts a document in Office's fonts
+to .docx and PDF with `soffice --headless`, and opens Writer twice: on the
+GTK 3 plugin, with dark icons, and with no Tip of the Day the second
+time. QEMU's `screendump` cannot read a GL scanout, so
 the frames come from QEMU's VNC server on a unix socket (`tools/qmp.py`).
 `OSMIUM_REUSE_INSTALL=1 tools/vm-test --desktop --skip-build` boots the
 disk the last desktop run installed again, for iterating on the session.
