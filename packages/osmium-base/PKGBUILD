@@ -13,6 +13,8 @@ depends=(
   snapper snap-pac
   networkmanager sudo zram-generator
   man-db nano less
+  # The user's shell: fish, with the Starship prompt (vendor_conf.d/osmium.fish)
+  fish starship
   osmium-keyring osmium-boot
 )
 makedepends=(go)

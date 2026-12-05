@@ -15,9 +15,9 @@ func TestHomectlCreateArgs(t *testing.T) {
 		want string
 	}{
 		{"with real name", Account{UserName: "alice", RealName: "Alice Example", Password: secret.Secret("pw-not-here")},
-			"create alice --match=any --storage=luks --fs-type=btrfs --luks-discard=yes --image-path=/home/alice.home --member-of=wheel --real-name=Alice Example"},
+			"create alice --match=any --storage=luks --fs-type=btrfs --luks-discard=yes --image-path=/home/alice.home --member-of=wheel --shell=/usr/bin/fish --real-name=Alice Example"},
 		{"without real name", Account{UserName: "bob", Password: secret.Secret("pw-not-here")},
-			"create bob --match=any --storage=luks --fs-type=btrfs --luks-discard=yes --image-path=/home/bob.home --member-of=wheel"},
+			"create bob --match=any --storage=luks --fs-type=btrfs --luks-discard=yes --image-path=/home/bob.home --member-of=wheel --shell=/usr/bin/fish"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -290,7 +290,18 @@ def check_migrations(s, sudo):
                     "cat ~/.local/state/osmium/migrations; test -s ~/.config/osmium/README && echo README")
     ok &= check("user migration 0001 ran at login and is recorded in the home",
                 "0001-config-dir" in out and "README" in out and "success" in out, out)
+    rc, out = s.run("grep -x 0002-starship-config ~/.local/state/osmium/migrations; "
+                    "cmp ~/.config/starship.toml /etc/skel/.config/starship.toml && echo SAME")
+    ok &= check("the account has Osmium's Starship configuration (migration 0002 recorded)",
+                "0002-starship-config" in out and "SAME" in out, out)
     return ok
+
+
+def check_fish(s):
+    """Interactive fish gets osmium-base's vendor configuration."""
+    rc, out = s.run("TERM=xterm-256color fish -i -c 'functions fish_prompt | string match -q \"*starship*\"; and echo STARSHIP; "
+                    "echo \"GREETING[$fish_greeting]\"' </dev/null 2>&1")
+    return check("interactive fish has the Starship prompt and no greeting", "STARSHIP" in out and "GREETING[]" in out, out)
 
 
 def prepare_snapshot_boot(s, sudo, record):
@@ -366,12 +377,34 @@ def login(s, user, password):
     s.expect([r"[Pp]assword:"], 60)
     s.line(password)
     try:
-        s.expect([r"[$#] ?$", r"\$ "], 180, fail=[r"Login incorrect"])
+        shell_after_login(s, 180)
     except Exception:  # noqa: BLE001
         return False
+    return True
+
+
+def shell_after_login(s, timeout):
+    """Wait for the login shell after the password, and return it ($SHELL).
+    Osmium's accounts log in to fish with a Starship prompt, which no
+    pattern matches reliably, so this asks the shell to print a marker
+    (the same in fish and sh) until it answers. Then it switches to bash,
+    which the checks' commands are written for."""
+    deadline = time.monotonic() + timeout
+    while True:
+        s.line("printf 'OSM-%s-SHELL\\n' \"$SHELL\"")
+        try:
+            _, m = s.expect([r"OSM-(/\S*)-SHELL"], 10, fail=[r"Login incorrect"])
+            break
+        except TimeoutError:
+            if time.monotonic() > deadline:
+                raise
+    shell = m.group(1)
+    time.sleep(2)  # answers to the retries above
+    s.line("exec bash")
+    s.expect([r"\][$#] ?$"], 60)
     s.line("export TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat; stty -echo")
     time.sleep(1)
-    return True
+    return shell
 
 
 def change_password(s, user, old, new):
@@ -959,13 +992,12 @@ def main():
     s.expect([r"[Pp]assword:"], 60)
     s.line(args.password)
     try:
-        s.expect([r"[$#] ?$", r"\$ "], 180, fail=[r"Login incorrect"])
+        login_shell = shell_after_login(s, 180)
     except Exception as e:  # noqa: BLE001
         check(f"console login as {args.user}", False, str(e))
         return 1
     check(f"console login as {args.user}", True)
-    s.line("export TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat; stty -echo")
-    time.sleep(1)
+    ok &= check("the login shell is fish", login_shell == "/usr/bin/fish", login_shell)
     if q and os.environ.get("OSMIUM_HOLD") == "early":
         hold(s, q, args.shots, lambda: None)
 
@@ -1059,6 +1091,7 @@ def main():
     # The desktop mode's only boot is the first one too.
     ok &= check_snapper(s, sudo, args.first_boot or q is not None)
     ok &= check_migrations(s, sudo)
+    ok &= check_fish(s)
     if q:
         ok &= check_desktop(s, sudo, q, args.shots, args.user, args.password)
     if args.first_boot:

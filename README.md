@@ -26,7 +26,13 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   Osmium machine shares, in package-owned paths: homed and zram defaults
   under `/usr/lib/systemd`, the homed-firstboot and systemd-firstboot
   drop-ins, the sudoers drop-in, snapper's config template, the mirror
-  lists, systemd presets and the `osmium` migration runner.
+  lists, systemd presets and the `osmium` migration runner. It also
+  brings the shell: the accounts Osmium creates (the installer's and
+  homed-firstboot's) log in to fish, with Starship's pastel-powerline
+  prompt (`/etc/skel/.config/starship.toml`, copied into older homes by
+  user migration 0002), zoxide and fzf's key bindings set up for
+  interactive fish in `/usr/share/fish/vendor_conf.d/osmium.fish`. root
+  keeps bash, and existing accounts keep their shell.
 - `osmium-desktop` — the desktop (see "The desktop" below): Hyprland,
   DankMaterialShell, the greeter, audio, Bluetooth, the keyring, fonts
   and theming, plus Osmium's Hyprland defaults in `/usr/share/osmium/hypr`

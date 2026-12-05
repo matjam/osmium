@@ -1,0 +1,14 @@
+#!/bin/sh
+# User migration 0002: give an account Osmium's Starship prompt
+# configuration (the pastel-powerline preset). Accounts created since get it
+# from /etc/skel; this covers accounts that existed before. Copies only when
+# there is none. The account's login shell is left as it is.
+set -eu
+root="${OSMIUM_ROOT:-}"
+src="$root/etc/skel/.config/starship.toml"
+dst="${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml"
+[ -e "$dst" ] && exit 0
+[ -f "$src" ] || exit 0
+mkdir -p "$(dirname "$dst")"
+cp "$src" "$dst.new"
+mv "$dst.new" "$dst"

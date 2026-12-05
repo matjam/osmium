@@ -144,7 +144,7 @@ func TestInstallCreatesAccount(t *testing.T) {
 		"mount --bind " + filepath.Join(s.target, "home") + " " + liveHome,
 		"mount --bind " + filepath.Join(s.target, "etc/skel") + " " + liveSkel,
 		"homectl create alice --match=any --storage=luks --fs-type=btrfs --luks-discard=yes " +
-			"--image-path=/home/alice.home --member-of=wheel --real-name=Alice Example",
+			"--image-path=/home/alice.home --member-of=wheel --shell=/usr/bin/fish --real-name=Alice Example",
 		"homectl deactivate-all",
 		"umount " + liveSkel,
 		"umount " + liveHome,

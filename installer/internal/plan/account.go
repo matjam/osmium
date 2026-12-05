@@ -32,6 +32,10 @@ const (
 	HomedNewPasswordEnv = "NEWPASSWORD"
 )
 
+// UserShell is the login shell of the accounts Osmium creates (osmium-base
+// depends on fish). root keeps bash.
+const UserShell = "/usr/bin/fish"
+
 // HomeImagePath is where the LUKS image of user's home lives: homed's
 // default for LUKS storage, pinned in the record.
 func HomeImagePath(user string) string { return "/home/" + user + ".home" }
@@ -69,7 +73,7 @@ func HomedFiles(user string) []HomedFile {
 // /etc/skel over the live one instead, so no live path enters the record.
 // The rest matches what homed-firstboot does on the installed system
 // (osmium-base's drop-in and homed.conf: LUKS, btrfs, online discard,
-// wheel).
+// wheel, fish).
 func HomectlCreateArgs(a Account) []string {
 	args := []string{
 		"create", a.UserName,
@@ -79,6 +83,7 @@ func HomectlCreateArgs(a Account) []string {
 		"--luks-discard=yes",
 		"--image-path=" + HomeImagePath(a.UserName),
 		"--member-of=wheel",
+		"--shell=" + UserShell,
 	}
 	if a.RealName != "" {
 		args = append(args, "--real-name="+a.RealName)
