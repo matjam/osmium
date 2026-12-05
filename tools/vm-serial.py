@@ -801,7 +801,7 @@ def check_desktop(s, sudo, q, shots, user, password):
     press("meta_l-k", "keybinds", 5)
     q.keys("esc")
     time.sleep(1)
-    press("meta_l-escape", "powermenu", 4)
+    press("meta_l-esc", "powermenu", 4)
     q.keys("esc")
     time.sleep(1)
     rc, out = s.run(f"{hypr} getoption decoration:rounding")
