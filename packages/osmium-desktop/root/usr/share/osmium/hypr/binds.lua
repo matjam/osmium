@@ -13,13 +13,17 @@ local files = "nautilus --new-window"
 local browser = "firefox"
 
 local function dms(call) return hl.dsp.exec_cmd("dms ipc call " .. call) end
+-- Apps start as units of the user's service manager, with the session
+-- environment it holds (the one "systemctl --user set-environment" and
+-- the portals see), not Hyprland's own, and each in its own cgroup.
+local function app(cmd) return hl.dsp.exec_cmd("systemd-run --user --collect --quiet -- " .. cmd) end
 
 -- Apps
-hl.bind("SUPER + Return", hl.dsp.exec_cmd(terminal), { description = "Terminal" })
+hl.bind("SUPER + Return", app(terminal), { description = "Terminal" })
 hl.bind("SUPER + Space", dms("spotlight toggle"), { description = "Launcher" })
-hl.bind("SUPER + E", hl.dsp.exec_cmd(files), { description = "Files" })
-hl.bind("SUPER + B", hl.dsp.exec_cmd(browser), { description = "Browser" })
-hl.bind("SUPER + SHIFT + B", hl.dsp.exec_cmd(browser .. " --private-window"), { description = "Private browser window" })
+hl.bind("SUPER + E", app(files), { description = "Files" })
+hl.bind("SUPER + B", app(browser), { description = "Browser" })
+hl.bind("SUPER + SHIFT + B", app(browser .. " --private-window"), { description = "Private browser window" })
 
 -- Shell (DankMaterialShell)
 hl.bind("SUPER + K", dms("keybinds toggle hyprland"), { description = "Show keybindings" })
