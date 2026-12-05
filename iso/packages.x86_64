@@ -25,6 +25,8 @@ tpm2-tools
 util-linux
 pciutils
 usbutils
+# Boot splash: the osmium theme (copied in by tools/build-iso)
+plymouth
 # Installer console: kmscon with a Nerd Font; Terminus for the Linux console
 kmscon
 fontconfig

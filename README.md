@@ -335,6 +335,24 @@ keyring in `work/iso-keyring`, never the host's. The ISO lands in
 `out/osmium-YYYY.MM.DD-x86_64.iso`. Packages are cached in
 `work/pkgcache`.
 
+The ISO boots with systemd-boot, whose menu shows for three seconds
+(`iso/efiboot/loader/loader.conf`). The default entry boots quietly
+(`quiet splash loglevel=3 rd.udev.log_level=3`): from the menu to the
+installer the screen shows only Osmium's wordmark on black, the same
+Plymouth theme as the installed system (`tools/build-iso` copies it from
+osmium-desktop's tree into the live system, and
+`/etc/plymouth/plymouthd.conf` names it). The `plymouth` hook sits after
+`kms` in the initramfs, so the splash is up while the ISO is found and
+mounted. The entry also has the serial console for the VM tests, and
+`plymouth.ignore-serial-consoles`: without it Plymouth would see the
+serial console and show text instead of the splash. Plymouth quits after
+the pacman keyring is set up and keeps the splash on screen
+(`--retain-splash`); root then logs in silently on tty1 and
+`osmium-console` starts the installer in kmscon, which needs the DRM
+device Plymouth has just let go of. The "basic console" entry boots
+with the messages on screen, no splash, and runs the installer on the
+Linux console: the way in when the graphical console misbehaves.
+
 ## Testing in a VM
 
 Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools` (and `python-pillow` for `--desktop`):
@@ -348,7 +366,14 @@ Needs `qemu-system-x86`, `edk2-ovmf`, `swtpm`, `openssl`, `python3` and `mtools`
     OSMIUM_TEST_INSTALLER=1 tools/vm-test --skip-build  # run a fresh installer build, not the ISO's
     tools/vm-test --desktop    # TPM2 path, then log in through the greeter and check the desktop
 
-The test is headless. It boots the ISO with the answers file passed as a
+The test is headless. It first boots the ISO as a person would (no
+answers file), takes two screendumps a second until the installer is up
+(`work/vm/<mode>/iso-shots/`), and checks over the serial console (root
+has no password on the ISO) that the boot showed the splash and no text
+console, that the command line has `quiet`, `splash` and
+`plymouth.ignore-serial-consoles`, that Plymouth has quit, and that the
+installer runs inside kmscon rather than on the Linux console. Then it
+boots the ISO with the answers file passed as a
 systemd credential, installs unattended to a 24 GiB virtual disk, creating
 the user `osmtest` during the install, then boots the installed disk, which
 must go straight to a login prompt. It logs in on the serial console and

@@ -45,6 +45,10 @@ rm -rf "$work/profile"
 cp -a "$repo/iso" "$work/profile"
 air="$work/profile/airootfs"
 install -Dm755 "$work/osmium-install" "$air/usr/local/bin/osmium-install"
+# The boot splash uses the installed system's Plymouth theme, from
+# osmium-desktop's tree (the ISO does not install osmium-desktop).
+mkdir -p "$air/usr/share/plymouth/themes"
+cp -a "$repo/packages/osmium-desktop/root/usr/share/plymouth/themes/osmium" "$air/usr/share/plymouth/themes/"
 # The live system uses Osmium's mirror lists, the same files osmium-base
 # installs (the ISO's own build uses the Arch list too).
 install -Dm644 "$mirrors" "$air/etc/pacman.d/osmium-arch-mirrorlist"
