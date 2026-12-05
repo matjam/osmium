@@ -580,8 +580,7 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
                     "cat ~/.config/gtk-4.0/gtk.css; gsettings get org.gnome.desktop.interface accent-color; "
                     "gsettings list-recursively org.gnome.TextEditor | grep -E 'recolor|style-scheme|font'; "
                     "ls /usr/share/icons/Adwaita/scalable/places/ | grep -c folder; grep -lE 'accent' /usr/share/icons/Adwaita/scalable/places/folder*.svg | head -n 3; "
-                    "systemctl --user show-environment | grep -E 'GTK|DMS|QT|LIBGL'; "
-                    "grep -raoE '.{0,300}(DMS_ENABLE_GTK_REFRESH|gtk-theme-name|reduced-motion|enable-animations).{0,300}' /usr/bin/dms /usr/share/quickshell 2>/dev/null | tr -s ' ' | head -c 3000")
+                    "systemctl --user show-environment | grep -E 'GTK|DMS|QT|LIBGL'")
     print("gtk details:\n" + out.strip())
     rc, out = s.run("pacman -Q firefox; bsdtar -xOf /usr/lib/firefox/browser/omni.ja defaults/preferences/firefox.js 2>/dev/null | grep -nE 'native-theme|toolbar-theme'; "
                     "bsdtar -xOf /usr/lib/firefox/omni.ja greprefs.js 2>/dev/null | grep -nE 'native-theme'; grep -aoE 'browser\\.theme\\.native[a-z-]*' /usr/lib/firefox/libxul.so | sort -u")
@@ -611,7 +610,7 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
         close_all()
         r &= check(f"{tag}: Ghostty opens", app("ghostty", "com.mitchellh.ghostty", f"{tag}-ghostty"))
         typ("ls --color /usr/share\n")
-        time.sleep(2)
+        time.sleep(6)  # software rendering in the VM is slow
         shot(q, shots, f"{tag}-ghostty")
         q.keys("meta_l-q"); time.sleep(2)
         close_all()
