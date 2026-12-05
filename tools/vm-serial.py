@@ -801,6 +801,13 @@ def check_desktop(s, sudo, q, shots, user, password):
     press("meta_l-k", "keybinds", 5)
     q.keys("esc")
     time.sleep(1)
+    press("meta_l-escape", "powermenu", 4)
+    q.keys("esc")
+    time.sleep(1)
+    rc, out = s.run(f"{hypr} getoption decoration:rounding")
+    ok &= check("windows have DMS's fixed 5px corners", re.search(r"^int: 5$", out, re.M) is not None, out)
+    rc, out = s.run("grep -c powerMenuButton ~/.config/dms/settings.json")
+    ok &= check("the bar has DMS's power button", re.search(r"^[1-9]", out.strip(), re.M) is not None, out)
 
     rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)

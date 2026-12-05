@@ -233,7 +233,8 @@ missing):
     ~/.config/hypr/dms/*.lua       written by DMS's settings (colours, gaps, cursor,
                                    input, window rules, displays, keybind editor)
     ~/.config/hypr/monitors.lua    this machine's monitors; empty = auto-detect
-    ~/.config/dms/settings.json    DMS settings (starts with the dynamic, wallpaper-based theme)
+    ~/.config/dms/settings.json    DMS settings (starts with the dynamic, wallpaper-based theme,
+                                   fixed 5px corners and a power button on the bar)
     ~/.config/ghostty/config       Ghostty: the DMS colours, JetBrains Mono Nerd Font
     ~/.config/gtk-4.0/gtk.css      imports DMS's colours (GTK 3 uses DMS's adw-gtk3 copy)
     ~/.config/qt6ct/qt6ct.conf     DMS's Qt palette (written by the migration)

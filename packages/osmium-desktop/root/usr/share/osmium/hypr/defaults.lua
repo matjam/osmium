@@ -44,9 +44,9 @@ hl.env("SDL_VIDEODRIVER", "wayland,x11")
 hl.env("TERMINAL", "ghostty")
 
 -- Gaps, border, rounding and resize_on_border match what DMS writes to
--- ~/.config/hypr/dms/layout.lua from its own settings (its corner radius,
--- 16 by default), which loads after this file and wins; these hold until
--- DMS first runs.
+-- ~/.config/hypr/dms/layout.lua from its own settings (its corner
+-- radius; Osmium starts DMS on a fixed 5), which loads after this file
+-- and wins; these hold until DMS first runs.
 hl.config({
 	general = {
 		gaps_in = 4,
@@ -62,7 +62,7 @@ hl.config({
 	},
 
 	decoration = {
-		rounding = 16,
+		rounding = 5,
 		active_opacity = 1.0,
 		inactive_opacity = 1.0,
 		shadow = {

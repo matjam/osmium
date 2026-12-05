@@ -13,5 +13,39 @@
   "hyprlandResizeOnBorder": true,
   "hyprlandBorderGrabArea": 12,
   "greeterRememberLastUser": true,
-  "greeterRememberLastSession": true
+  "greeterRememberLastSession": true,
+  "radiusMode": "fixed",
+  "fixedRadius": 5,
+  "barConfigs": [
+    {
+      "id": "default",
+      "name": "Main Bar",
+      "enabled": true,
+      "position": 0,
+      "screenPreferences": [
+        "all"
+      ],
+      "showOnLastDisplay": true,
+      "leftWidgets": [
+        "launcherButton",
+        "workspaceSwitcher",
+        "focusedWindow"
+      ],
+      "centerWidgets": [
+        "music",
+        "clock",
+        "weather"
+      ],
+      "rightWidgets": [
+        "systemTray",
+        "clipboard",
+        "cpuUsage",
+        "memUsage",
+        "notificationButton",
+        "battery",
+        "controlCenterButton",
+        "powerMenuButton"
+      ]
+    }
+  ]
 }
