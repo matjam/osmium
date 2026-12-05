@@ -1,17 +1,38 @@
 #!/bin/sh
-# Osmium (osmium-desktop): put every person's account in the greeter group,
-# at boot, so each can publish their DMS theme (palette and wallpaper) to
-# the login screen (osmium-greeter-profile.service, as the user).
+# Osmium (osmium-desktop): at boot, before the greeter starts.
 #
-# The membership is a systemd userdb drop-in in /run/userdb, which works
-# for homed accounts too (their records live in the home itself) and
-# leaves nothing in /etc. Accounts are the homed ones plus ordinary users
-# in the regular UID range.
+# 1. Put every person's account in the greeter group, so each can publish
+#    their DMS theme (palette and wallpaper) to the login screen
+#    (osmium-greeter-profile.service, as the user). The membership is a
+#    systemd userdb drop-in in /run/userdb, which works for homed accounts
+#    too (their records live in the home itself) and leaves nothing in
+#    /etc. Accounts are the homed ones plus ordinary users in the regular
+#    UID range.
+# 2. When the greeter remembers nobody and there is exactly one account,
+#    make it remember that one, so the login screen asks for its password
+#    straight away: with one homed account and no memory, dux-greeter shows
+#    a user picker only a mouse can work. The installer does the same for
+#    the account it creates; this covers the one homed-firstboot creates
+#    when the install made none.
 set -eu
-mkdir -p /run/userdb
-{
+memory=/var/cache/dms-greeter/.local/state/memory.json
+
+people="$({
     homectl list --no-legend 2>/dev/null | awk '{print $1}'
     getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1}'
-} | sort -u | while read -r user; do
-    [ -n "$user" ] && : > "/run/userdb/$user:greeter.membership"
+} | sed '/^$/d' | sort -u)"
+
+mkdir -p /run/userdb
+for user in $people; do
+    : > "/run/userdb/$user:greeter.membership"
 done
+
+if [ "$(printf '%s\n' "$people" | sed '/^$/d' | wc -l)" -eq 1 ] && [ -f "$memory" ] &&
+    jq -e . "$memory" >/dev/null 2>&1 &&
+    [ -z "$(jq -r '.lastSuccessfulUser // empty' "$memory" 2>/dev/null)" ]; then
+    tmp="$memory.osmium-new"
+    jq --arg u "$people" '.lastSuccessfulUser = $u' "$memory" > "$tmp"
+    chown greeter:greeter "$tmp"
+    chmod 0640 "$tmp"
+    mv -f "$tmp" "$memory"
+fi

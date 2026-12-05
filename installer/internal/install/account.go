@@ -45,6 +45,7 @@ func (in *Installer) createAccount(ctx context.Context, a plan.Account) AccountR
 		return AccountResult{Error: err.Error()}
 	}
 	in.log.InfoContext(ctx, "account created", "user", a.UserName)
+	in.seedGreeter(ctx, a.UserName)
 	return AccountResult{UserName: a.UserName}
 }
 

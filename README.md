@@ -194,6 +194,15 @@ swatches, not the wallpaper's colour. Qt 5: no Qt 5 app is installed
 (qt5-wayland is there for ones you add), so there is no qt5ct; DMS writes a
 qt5ct palette anyway if you install it.
 
+The login screen remembers the last account and asks for its password, so
+logging in needs only the keyboard. The installer writes that memory for
+the account it creates; for an account made at the first boot's prompt,
+`osmium-greeter-members.service` does it when there is exactly one.
+Known gap: with two or more accounts and nobody remembered (or after
+"Not listed?"), dux-greeter shows a user list that only a mouse can open;
+upstream's picker has no keyboard handling, and patching its QML is not a
+small change.
+
 Known gap: `homectl passwd` changes the account (and home) password but not
 the GNOME keyring's. The login no longer unlocks the keyring, so apps that
 keep secrets there ask for the old password. Delete

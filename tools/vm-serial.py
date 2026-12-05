@@ -441,6 +441,15 @@ def shot(q, shots, name):
     return path
 
 
+def greeter_field(path):
+    """What the greeter's login field is: "entry" (a text field, with its
+    coloured badge and keyboard button) or "picker" (DMS's user list)."""
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    badge, kbd = im.getpixel((860, 532)), im.getpixel((1100, 540))
+    return "entry" if sum(badge) > 150 and sum(kbd) > 200 else "picker"
+
+
 def greeter_login(s, q, shots, user, password, remembered=False, timeout=300):
     """Wait for DMS's greeter to draw, then log in through it with the
     keyboard, as a person would."""
@@ -462,9 +471,14 @@ def greeter_login(s, q, shots, user, password, remembered=False, timeout=300):
         for c in text:
             q.keys(char_combo(c))
             time.sleep(0.08)
-    # After a login the greeter remembers the user and asks for the
-    # password straight away.
-    if not remembered:
+    # The installer (or, for an account made at the first boot's prompt,
+    # osmium-greeter-members) makes the greeter remember the account, so
+    # it asks for the password straight away: a text field, never the
+    # greeter's mouse-only user picker. Keyboard only from here.
+    if remembered:
+        check("the greeter asks for the password, not a pick from its user list",
+              greeter_field(shot(q, shots, "greeter")) == "entry")
+    else:
         typ(user)
         q.keys("ret")
         time.sleep(3)
@@ -961,6 +975,14 @@ def main():
 
     def sudo(cmd, timeout=120):
         return s.run(f"echo '{args.password}' | sudo -S -p '' {cmd}", timeout)
+
+    # However the account was made (by the installer, or by homed-firstboot
+    # at the prompt), the login screen remembers it: it asks for the
+    # password, not for a pick from its mouse-only user list.
+    rc, out = s.run("stat -c '%U:%G %a' /var/cache/dms-greeter/.local/state/memory.json; "
+                    "cat /var/cache/dms-greeter/.local/state/memory.json")
+    ok &= check("the greeter remembers the account (greeter-owned memory)",
+                f'"lastSuccessfulUser": "{args.user}"' in out and "greeter:greeter 640" in out, out)
 
     if args.first_boot and args.new_password:
         ok &= check_passwd(s, args.user, args.password, args.new_password)

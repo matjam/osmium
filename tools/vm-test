@@ -259,6 +259,8 @@ else
     grep -q 'msg="account created" user=osmtest' "$vm/share/install.log" ||
         die "the installer did not create the account; see $vm/share/install.log"
     log "[PASS] account $user created at install time"
+    grep -q 'msg="login screen remembers the user" user=osmtest' "$vm/share/install.log" ||
+        die "the installer did not make the greeter remember the account; see $vm/share/install.log"
 fi
 [[ -s $vm/share/live-journal.txt ]] || die "no live journal in the results"
 grep -q 'No home areas' "$vm/share/live-homes.txt" || die "the live system still lists a home: $(cat "$vm/share/live-homes.txt")"
@@ -322,7 +324,9 @@ if [[ $mode == desktop ]]; then
     rm -rf "$vm/shots"
     mkdir -p "$vm/shots"
     first=(--desktop "$vm/qmp.sock" --shots "$vm/shots")
-    (( reuse )) && first+=(--greeter-remembered)
+    # The installer, or osmium-greeter-members after the first boot's
+    # prompt, makes the greeter remember the account.
+    first+=(--greeter-remembered)
 fi
 boot_installed "Phase 2: first boot" boot-serial "${first[@]}" ||
     { log "vm-test ($mode): FAIL (serial log: $vm/boot-serial.log)"; exit 1; }

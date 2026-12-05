@@ -1,5 +1,5 @@
 [Unit]
-Description=Let each account publish its DMS theme to the login screen
+Description=Let each account publish its DMS theme to the login screen, and the greeter remember a lone account
 After=systemd-homed.service systemd-homed-firstboot.service systemd-userdbd.service
 Before=greetd.service systemd-user-sessions.service
 
