@@ -735,6 +735,42 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
     return ok
 
 
+def check_upstream_apps(s, q, shots, env, hypr):
+    """Penguin Mail and EncomPlayer, the upstream apps [osmium] builds from
+    release source: installed, EncomPlayer reports the packaged version,
+    and Penguin Mail opens a window in the session."""
+    ok = True
+    rc, out = s.run("pacman -Q penguin-mail encomplayer; encomplayer --version | cat; "
+                    "ls /usr/share/applications/io.github.c9dev.PenguinMail.desktop")
+    print(out.strip())
+    ver = re.search(r"^encomplayer (\S+)-\d+$", out, re.M)
+    ok &= check("Penguin Mail and EncomPlayer are installed, with Penguin Mail's desktop file", rc == 0, out)
+    ok &= check("encomplayer --version reports the packaged version",
+                ver is not None and re.search(rf"^encomplayer v{re.escape(ver.group(1))}$", out, re.M) is not None, out)
+    cls = "io.github.c9dev.PenguinMail"
+    unit = f"osmium-tour-penguin-mail-{int(time.time())}"
+    s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} penguin-mail")
+    out = ""
+    for _ in range(45):  # WebKit's first start in software rendering is slow
+        time.sleep(2)
+        out = s.run(f"{hypr} clients | grep -E '^\\s*class:'")[1]
+        if cls in out:
+            break
+    time.sleep(3)
+    shot(q, shots, "penguin-mail")
+    ok &= check("Penguin Mail opens a window", cls in out, out)
+    if cls not in out:
+        print(s.run(f"journalctl --user -u {unit} -n 30 --no-pager -o cat")[1].strip())
+    # It may stay in the tray after its window closes; end the whole unit.
+    q.keys("meta_l-q")
+    time.sleep(2)
+    s.run(f"{env} systemctl --user stop {unit}")
+    time.sleep(2)
+    out = s.run(f"{hypr} clients | grep -E '^\\s*class:'")[1]
+    ok &= check("Penguin Mail closes", cls not in out, out)
+    return ok
+
+
 def check_desktop(s, sudo, q, shots, user, password):
     """The graphical session: Hyprland and DMS run for the user in the homed
     home, the keyring is unlocked, portals, PipeWire, fonts, printing."""
@@ -874,6 +910,7 @@ def check_desktop(s, sudo, q, shots, user, password):
     rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)
     ok &= check("no failed user units", count is not None and count.group(1) == "0", out)
+    ok &= check_upstream_apps(s, q, shots, env, hypr)
     if os.environ.get("OSMIUM_HOLD"):
         hold(s, q, shots, lambda: ux_tour(s, sudo, q, shots, user, password, uid, env, hypr))
     else:

@@ -28,6 +28,10 @@ depends=(
   # git UI, modern ls/cat/find/grep/du/df, fuzzy finding, smarter cd
   # (fzf and zoxide are wired into fish by osmium-base) and tldr pages.
   fastfetch btop nvtop yazi lazygit eza bat fd ripgrep fzf zoxide tealdeer duf dust
+
+  # Mail and calendar, and a terminal music player: upstream apps [osmium]
+  # builds from release source (packages/penguin-mail, packages/encomplayer).
+  penguin-mail encomplayer
 )
 source=("osmium-${pkgver}.tar.gz")
 sha256sums=(SKIP)

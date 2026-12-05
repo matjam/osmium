@@ -45,9 +45,22 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   system-config-printer, Flatpak and fwupd; and terminal tools:
   fastfetch, btop, nvtop, yazi, lazygit, eza, bat, fd, ripgrep, fzf,
   zoxide, tealdeer, duf and dust.
-- `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
-  built from upstream's tagged release. It is the one package that is not
-  Osmium's own: Arch's extra carries the shell but not the greeter.
+  Also Penguin Mail and EncomPlayer, from the packages below.
+
+Three packages in `[osmium]` are not Osmium's own: upstream apps built
+from their tagged release source in the same clean chroot, because Arch
+does not carry them.
+
+- `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`).
+  Arch's extra carries the shell but not the greeter.
+- `penguin-mail` — Penguin Mail, mail, calendar and contacts in GTK 4 and
+  libadwaita (Gmail, Microsoft, IMAP, OpenPGP, S/MIME). Upstream's release
+  builds compile in the project's Google and Microsoft sign-in clients
+  from CI secrets; Osmium's build has none, so a Gmail account signs in
+  through the app's "own Google project" setup or GNOME Online Accounts
+  (docs/setup.md upstream), and Microsoft sign-in is not offered.
+- `encomplayer` — EncomPlayer, a terminal music player; ffmpeg adds the
+  formats it does not decode itself.
 
 The presets in the packages are applied by the installer
 (`systemctl preset-all`) and after that by osmium-base's pacman hook
