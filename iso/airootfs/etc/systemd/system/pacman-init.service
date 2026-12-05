@@ -8,6 +8,9 @@ Before=archlinux-keyring-wkd-sync.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# Plymouth quits only after this (plymouth-quit.service.d/osmium.conf):
+# a hung keyring setup must not leave the splash up for good.
+TimeoutStartSec=3min
 ExecStart=/usr/bin/pacman-key --init
 ExecStart=/usr/bin/pacman-key --populate
 
