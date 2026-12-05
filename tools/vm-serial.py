@@ -711,6 +711,10 @@ def check_desktop(s, sudo, q, shots, user, password):
                     "Hyprland --verify-config -c /tmp/osm-hy/hyprland.lua 2>&1 | sed -n '/Config parsing result/,$p'; rm -rf /tmp/osm-hy")
     ok &= check("Hyprland's config has no errors before DMS writes its files (first login)",
                 "config ok" in out, out)
+    rc, out = s.run("grep -c '^palette = ' ~/.config/ghostty/themes/dankcolors /etc/skel/.config/ghostty/themes/dankcolors; "
+                    "grep -x 1002-ghostty-theme ~/.local/state/osmium/migrations")
+    ok &= check("Ghostty has a dankcolors theme from the start (skel and migration 1002)",
+                out.count(":16") == 2 and "1002-ghostty-theme" in out, out)
     rc, out = s.run(f"{hypr} layers | grep -c 'namespace: dms' ; {hypr} layers | grep -o 'namespace: [a-z:-]*' | sort -u | head -20")
     print(out.strip())
     ok &= check("DMS draws its bar and wallpaper (layer surfaces)", re.search(r"namespace: dms", out) is not None, out)

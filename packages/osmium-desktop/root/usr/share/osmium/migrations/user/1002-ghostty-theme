@@ -1,0 +1,15 @@
+#!/bin/sh
+# User migration 1002 (osmium-desktop): give Ghostty a "dankcolors" theme
+# to start with. Ghostty's config names that theme, which DankMaterialShell
+# writes only once it generates the wallpaper's colours; a Ghostty opened
+# before that complained that the theme was missing. Copies /etc/skel's
+# starting copy only when there is none.
+set -eu
+root="${OSMIUM_ROOT:-}"
+src="$root/etc/skel/.config/ghostty/themes/dankcolors"
+dst="${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/themes/dankcolors"
+[ -e "$dst" ] && exit 0
+[ -f "$src" ] || exit 0
+mkdir -p "$(dirname "$dst")"
+cp "$src" "$dst.new"
+mv "$dst.new" "$dst"
