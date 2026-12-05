@@ -735,6 +735,92 @@ def ux_tour(s, sudo, q, shots, user, password, uid, env, hypr):
     return ok
 
 
+# A Writer document in Office's fonts, flat ODF so it fits on one line.
+OFFICE_FODT = (
+    '<?xml version="1.0"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+    'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+    'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3" '
+    'office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles>'
+    + "".join(f'<style:style style:name="{f}" style:family="paragraph"><style:text-properties fo:font-family="{f}"/></style:style>'
+              for f in ("Calibri", "Cambria", "Arial"))
+    + "</office:automatic-styles><office:body><office:text>"
+    + "".join(f'<text:p text:style-name="{f}">Osmium office check in {f}.</text:p>' for f in ("Calibri", "Cambria", "Arial"))
+    + "</office:text></office:body></office:document>"
+)
+
+
+def check_office(s, q, shots, env, hypr):
+    """LibreOffice: Office documents convert with their fonts, and Writer
+    opens in the session through the GTK 3 VCL plugin (adw-gtk3, dark mode)
+    with a dark icon theme and no Tip of the Day."""
+    ok = True
+    rc, out = s.run("pacman -Q libreoffice-fresh hunspell-en_us hyphen-en ttf-liberation ttf-carlito ttf-caladea")
+    ok &= check("office: LibreOffice Fresh, en_US spelling and hyphenation, Liberation, Carlito and Caladea are installed", rc == 0, out)
+    rc, out = s.run("for f in Arial 'Times New Roman' 'Courier New' Calibri Cambria; do fc-match \"$f\"; done")
+    ok &= check("office: Arial, Times New Roman, Courier New, Calibri and Cambria resolve to metric-compatible fonts",
+                all(f'"{x}"' in out for x in ("Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "Caladea")), out)
+
+    # Headless, in a throwaway profile: .fodt to .docx to PDF.
+    lo = "soffice -env:UserInstallation=file:///tmp/osm-office/profile --headless"
+    rc, out = s.run(f"rm -rf /tmp/osm-office && mkdir -p /tmp/osm-office && cd /tmp/osm-office && printf '%s' '{OFFICE_FODT}' > check.fodt && "
+                    f"timeout 180 {lo} --convert-to docx check.fodt && timeout 180 {lo} --convert-to pdf check.docx && "
+                    "pdffonts check.pdf && pdftotext check.pdf - ; cd", 420)
+    print(out.strip())
+    ok &= check("office: soffice converts .fodt to .docx to PDF, in Carlito, Caladea and Liberation Sans",
+                all(x in out for x in ("Carlito", "Caladea", "LiberationSans", "Osmium office check in Calibri.")), out)
+
+    # LibreOffice's windows: Writer's (libreoffice-writer) and its dialogs (soffice).
+    windows = f"{hypr} clients -j | jq -r '.[] | select(.class | test(\"^(libreoffice|soffice)\")) | \"\\(.pid) \\(.class) \\(.title)\"'"
+
+    def writer(name):
+        """Start Writer as the launcher would; its windows once settled."""
+        s.run(f"{env} systemd-run --user --collect --quiet --unit=osmium-tour-{name}-{int(time.time())} libreoffice --writer")
+        out = ""
+        for _ in range(45):
+            time.sleep(2)
+            out = s.run(windows)[1].strip()
+            if "libreoffice-writer" in out:
+                break
+        time.sleep(8)  # dialogs open after the document window
+        shot(q, shots, name)
+        out = s.run(windows)[1].strip()
+        print(f"LibreOffice windows:\n{out}")
+        return out
+
+    def close(pid):
+        for _ in range(10):
+            if s.run(f"test -d /proc/{pid}")[0] != 0:
+                return
+            q.keys("meta_l-q")
+            time.sleep(3)
+        s.run(f"kill {pid}")
+        time.sleep(3)
+
+    # The first start shows LibreOffice's one-time Welcome dialog (user
+    # interface and appearance choices) over the document.
+    out = writer("writer")
+    ok &= check("office: Writer opens (class libreoffice-writer)", "libreoffice-writer" in out,
+                out or s.run(f"{hypr} clients | grep -E 'class:|title:'")[1])
+    pid = out.split()[0] if out else "0"
+    rc, out = s.run(f"grep -o 'libvclplug_[a-z0-9]*lo.so' /proc/{pid}/maps | sort -u; "
+                    f"ls -l /proc/{pid}/fd | awk '/images_/ {{print $9, $NF}}' | sort -n")
+    print(out.strip())
+    ok &= check("office: Writer runs on the GTK 3 VCL plugin", out.split()[:1] == ["libvclplug_gtk3lo.so"], out)
+    # The theme LibreOffice picked is the first icon archive it opened;
+    # the rest are its fallbacks.
+    first = re.search(r"images_\w+\.zip", out)
+    print(f"icon theme: {first.group(0) if first else None}")
+    ok &= check("office: Writer picked a dark icon theme by itself", first is not None and first.group(0).endswith("_dark.zip"), out)
+    close(pid)
+
+    out = writer("writer-again")
+    rc, tip = s.run("grep -c LastTipOfTheDayShown ~/.config/libreoffice/4/user/registrymodifications.xcu")
+    ok &= check("office: the next start shows the document alone (no Tip of the Day)",
+                len(out.splitlines()) == 1 and "libreoffice-writer" in out and tip.strip().endswith("0"), f"{out}\n{tip}")
+    close(out.split()[0] if out else "0")
+    return ok
+
+
 def check_desktop(s, sudo, q, shots, user, password):
     """The graphical session: Hyprland and DMS run for the user in the homed
     home, the keyring is unlocked, portals, PipeWire, fonts, printing."""
@@ -870,6 +956,8 @@ def check_desktop(s, sudo, q, shots, user, password):
     ok &= check("windows have DMS's fixed 5px corners", re.search(r"^int: 5$", out, re.M) is not None, out)
     rc, out = s.run("grep -c powerMenuButton ~/.config/dms/settings.json")
     ok &= check("the bar has DMS's power button", re.search(r"^[1-9]", out.strip(), re.M) is not None, out)
+
+    ok &= check_office(s, q, shots, env, hypr)
 
     rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)
