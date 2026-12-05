@@ -42,7 +42,9 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
 - `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
   and thumbnailers), Papers, Loupe, Showtime, File Roller, Text Editor,
   Calculator, Disks, CUPS with cups-browsed, avahi and nss-mdns,
-  system-config-printer, Flatpak and fwupd.
+  system-config-printer, Flatpak and fwupd; and terminal tools:
+  fastfetch, btop, nvtop, yazi, lazygit, eza, bat, fd, ripgrep, fzf,
+  zoxide, tealdeer, duf and dust.
 - `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
   built from upstream's tagged release. It is the one package that is not
   Osmium's own: Arch's extra carries the shell but not the greeter.

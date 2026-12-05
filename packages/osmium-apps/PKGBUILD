@@ -3,7 +3,7 @@
 pkgname=osmium-apps
 pkgver=0
 pkgrel=1
-pkgdesc='Osmium applications: terminal, browser, files, viewers, utilities, printing, Flatpak, firmware updates'
+pkgdesc='Osmium applications: terminal, browser, files, viewers, utilities, terminal tools, printing, Flatpak, firmware updates'
 arch=(any)
 license=('LicenseRef-Osmium')
 options=(!debug)
@@ -23,6 +23,11 @@ depends=(
   avahi nss-mdns
 
   flatpak fwupd
+
+  # Terminal tools: system info and monitors (CPU, GPU), a file manager, a
+  # git UI, modern ls/cat/find/grep/du/df, fuzzy finding, smarter cd
+  # (fzf and zoxide are wired into fish by osmium-base) and tldr pages.
+  fastfetch btop nvtop yazi lazygit eza bat fd ripgrep fzf zoxide tealdeer duf dust
 )
 source=("osmium-${pkgver}.tar.gz")
 sha256sums=(SKIP)
