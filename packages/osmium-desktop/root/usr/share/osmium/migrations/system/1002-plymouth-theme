@@ -1,0 +1,22 @@
+#!/bin/sh
+# System migration 1002 (osmium-desktop): make Osmium's Plymouth theme the
+# default. plymouth owns both files it reads the theme from
+# (plymouthd.defaults, and /etc/plymouth/plymouthd.conf as a backup file),
+# so the theme goes in plymouthd.conf, as plymouth-set-default-theme would
+# put it, and only when the administrator has not named one. The initramfs
+# carries the theme: one built with the plymouth hook (the installer adds
+# it) is rebuilt.
+set -eu
+root="${OSMIUM_ROOT:-}"
+conf="$root/etc/plymouth/plymouthd.conf"
+grep -qs '^[[:blank:]]*Theme[[:blank:]]*=' "$conf" && exit 0
+mkdir -p "$(dirname "$conf")"
+if grep -qs '^\[Daemon\]' "$conf"; then
+    sed '/^\[Daemon\]/a Theme=osmium' "$conf" > "$conf.new"
+else
+    { if [ -f "$conf" ]; then cat "$conf"; fi; printf '[Daemon]\nTheme=osmium\n'; } > "$conf.new"
+fi
+mv "$conf.new" "$conf"
+if grep -qs '^HOOKS=.*\bplymouth\b' "$root/etc/mkinitcpio.conf" "$root"/etc/mkinitcpio.conf.d/*.conf; then
+    mkinitcpio -P
+fi

@@ -100,14 +100,17 @@ func TestCrypttab(t *testing.T) {
 }
 
 func TestKernelCmdline(t *testing.T) {
+	// The quiet-boot parameters come before the extra ones, so an extra
+	// parameter (such as a debugging loglevel) overrides them.
+	const quiet = " quiet splash loglevel=3 rd.udev.log_level=3"
 	tests := []struct {
 		name string
 		p    Plan
 		want string
 	}{
-		{"encrypted", Plan{Encrypt: true}, "root=/dev/mapper/root rootflags=subvol=/@ rw"},
-		{"plain", Plan{}, "root=UUID=u rootflags=subvol=/@ rw"},
-		{"extra", Plan{KernelCmdlineExtra: " console=ttyS0,115200 "}, "root=UUID=u rootflags=subvol=/@ rw console=ttyS0,115200"},
+		{"encrypted", Plan{Encrypt: true}, "root=/dev/mapper/root rootflags=subvol=/@ rw" + quiet},
+		{"plain", Plan{}, "root=UUID=u rootflags=subvol=/@ rw" + quiet},
+		{"extra", Plan{KernelCmdlineExtra: " console=ttyS0,115200 "}, "root=UUID=u rootflags=subvol=/@ rw" + quiet + " console=ttyS0,115200"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,8 +127,8 @@ func TestMkinitcpio(t *testing.T) {
 		p    Plan
 		want string
 	}{
-		{"encrypted", Plan{Encrypt: true}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt osmium-snapshot filesystems fsck)\n"},
-		{"plain", Plan{}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block osmium-snapshot filesystems fsck)\n"},
+		{"encrypted", Plan{Encrypt: true}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block plymouth sd-encrypt osmium-snapshot filesystems fsck)\n"},
+		{"plain", Plan{}, "HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block plymouth osmium-snapshot filesystems fsck)\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

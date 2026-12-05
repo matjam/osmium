@@ -140,13 +140,22 @@ func Crypttab(luksUUID string) string {
 	return fmt.Sprintf("# Written by the Osmium installer.\n%s\tUUID=%s\tnone\ttpm2-device=auto,discard,x-initrd.attach\n", MapperName, luksUUID)
 }
 
+// QuietBoot are the kernel parameters for a boot that shows only
+// Plymouth's splash: splash turns Plymouth on; quiet and loglevel=3 keep
+// all but kernel errors off the console (quiet alone still shows
+// warnings), and quiet also makes systemd report only failures
+// (systemd.show_status=error); rd.udev.log_level=3 quiets udev in the
+// initramfs. Not vt.global_cursor_default=0: it would hide the cursor on
+// every text console for good, not just during boot.
+var QuietBoot = []string{"quiet", "splash", "loglevel=3", "rd.udev.log_level=3"}
+
 // KernelCmdline is the command line Limine passes to the kernel.
 func (p Plan) KernelCmdline(btrfsUUID string) string {
 	root := "root=UUID=" + btrfsUUID
 	if p.Encrypt {
 		root = "root=/dev/mapper/" + MapperName
 	}
-	args := []string{root, "rootflags=subvol=/@", "rw"}
+	args := append([]string{root, "rootflags=subvol=/@", "rw"}, QuietBoot...)
 	if extra := strings.TrimSpace(p.KernelCmdlineExtra); extra != "" {
 		args = append(args, extra)
 	}
@@ -154,8 +163,11 @@ func (p Plan) KernelCmdline(btrfsUUID string) string {
 }
 
 // MkinitcpioHooks returns the HOOKS array for a systemd-based initramfs.
+// plymouth follows systemd and kms (Plymouth draws on the KMS driver) and
+// precedes sd-encrypt, so the splash asks for the recovery key if the TPM
+// refuses to unlock root.
 func (p Plan) MkinitcpioHooks() []string {
-	hooks := []string{"base", "systemd", "autodetect", "microcode", "modconf", "kms", "keyboard", "sd-vconsole", "block"}
+	hooks := []string{"base", "systemd", "autodetect", "microcode", "modconf", "kms", "keyboard", "sd-vconsole", "block", "plymouth"}
 	if p.Encrypt {
 		hooks = append(hooks, "sd-encrypt")
 	}

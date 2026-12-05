@@ -23,6 +23,10 @@ depends=(
   cups-pk-helper power-profiles-daemon networkmanager wtype i2c-tools
   cliphist wl-clipboard
 
+  # Boot: Plymouth shows Osmium's logo (its theme, made the default by
+  # system migration 1002) from the initramfs until the greeter
+  plymouth
+
   # Login: greetd with DMS's greeter (dux-greeter, built into [osmium])
   greetd dux-greeter
   jq  # /usr/lib/osmium/greeter-profile

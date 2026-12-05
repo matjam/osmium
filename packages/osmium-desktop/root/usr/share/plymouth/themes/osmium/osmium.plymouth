@@ -1,0 +1,37 @@
+# Osmium's boot splash: the wordmark on black, until the greeter appears.
+# Stock two-step, for its password prompt (if the TPM refuses to unlock
+# root) and messages. The images come from tools/render-plymouth-theme.py.
+[Plymouth Theme]
+Name=Osmium
+Description=The Osmium wordmark on black
+ModuleName=two-step
+
+[two-step]
+Font=Adwaita Sans 12
+TitleFont=Adwaita Sans Light 30
+MonospaceFont=Adwaita Mono 12
+ImageDir=/usr/share/plymouth/themes/osmium
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.5
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.75
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.25
+HorizontalAlignment=.5
+VerticalAlignment=.75
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x000000
+BackgroundEndColor=0x000000
+ProgressBarBackgroundColor=0x0b2a33
+ProgressBarForegroundColor=0x2de2ff
+MessageBelowAnimation=true
+
+[boot-up]
+UseEndAnimation=false
+
+[shutdown]
+UseEndAnimation=false
+
+[reboot]
+UseEndAnimation=false

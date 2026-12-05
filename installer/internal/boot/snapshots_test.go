@@ -157,6 +157,9 @@ func TestSnapshotCmdline(t *testing.T) {
 		{"other rootflags kept", "root=UUID=x rootflags=compress=zstd,subvolid=256 rw",
 			"root=UUID=x rootflags=compress=zstd,subvol=/@snapshots/7/snapshot rw systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
 		{"no rootflags", "root=UUID=x rw", "root=UUID=x rw rootflags=subvol=/@snapshots/7/snapshot systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
+		{"quiet boot kept", "root=/dev/mapper/root rootflags=subvol=/@ rw quiet splash loglevel=3 rd.udev.log_level=3 console=ttyS0",
+			"root=/dev/mapper/root rootflags=subvol=/@snapshots/7/snapshot rw quiet splash loglevel=3 rd.udev.log_level=3 console=ttyS0 " +
+				"systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
 		{"volatile not doubled", "root=UUID=x systemd.volatile=state", "root=UUID=x rootflags=subvol=/@snapshots/7/snapshot systemd.volatile=overlay systemd.mask=systemd-remount-fs.service"},
 	}
 	for _, tt := range tests {
@@ -169,9 +172,11 @@ func TestSnapshotCmdline(t *testing.T) {
 }
 
 func TestBlockRoundTrip(t *testing.T) {
-	conf := plan.DefaultLimineConfig("root=/dev/mapper/root rootflags=subvol=/@ rw").Render()
+	// The installer's own command line, quiet-boot parameters included.
+	cmdline := plan.Plan{Encrypt: true}.KernelCmdline("x")
+	conf := plan.DefaultLimineConfig(cmdline).Render()
 	main, ok := MainCmdline(conf)
-	if !ok || main != "root=/dev/mapper/root rootflags=subvol=/@ rw" {
+	if !ok || main != cmdline {
 		t.Fatalf("MainCmdline = %q, %v", main, ok)
 	}
 	entries := []SnapshotEntry{
@@ -184,7 +189,8 @@ func TestBlockRoundTrip(t *testing.T) {
 		t.Errorf("conf with block:\n%s", withBlock)
 	}
 	if !strings.Contains(withBlock, "//2  post  pacman -S linux\n    protocol: linux\n    path: boot():/osmium/snapshots/vmlinuz-a\n"+
-		"    cmdline: root=/dev/mapper/root rootflags=subvol=/@snapshots/2/snapshot rw systemd.volatile=overlay systemd.mask=systemd-remount-fs.service\n") {
+		"    cmdline: root=/dev/mapper/root rootflags=subvol=/@snapshots/2/snapshot rw quiet splash loglevel=3 rd.udev.log_level=3 "+
+		"systemd.volatile=overlay systemd.mask=systemd-remount-fs.service\n") {
 		t.Errorf("entry 2 not rendered as expected:\n%s", withBlock)
 	}
 	// Idempotent, the main cmdline is still the main entry's, and a hand

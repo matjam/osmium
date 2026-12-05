@@ -297,6 +297,23 @@ def check_migrations(s, sudo):
     return ok
 
 
+def check_quiet_boot(s, sudo):
+    """The boot shows Plymouth's Osmium splash instead of messages, and
+    Plymouth has handed over by the time anyone logs in."""
+    ok = True
+    rc, out = s.run("cat /proc/cmdline")
+    words = out.split()
+    ok &= check("the kernel command line has quiet and splash", "quiet" in words and "splash" in words, out)
+    rc, out = s.run("plymouth-set-default-theme")
+    ok &= check("Plymouth's theme is osmium", out.strip().splitlines()[-1:] == ["osmium"], out)
+    rc, out = sudo("lsinitcpio /boot/initramfs-linux.img | grep -E 'plymouthd$|themes/osmium/(osmium.plymouth|watermark.png)$'")
+    ok &= check("the initramfs has Plymouth and the osmium theme",
+                all(f in out for f in ("plymouthd", "osmium.plymouth", "watermark.png")), out)
+    rc, out = s.run("systemctl show -P ExecStart plymouth-quit.service; pgrep -x plymouthd || echo NOPLYMOUTH")
+    ok &= check("Plymouth quit keeping the splash for the greeter", "--retain-splash" in out and "NOPLYMOUTH" in out, out)
+    return ok
+
+
 def check_fish(s):
     """Interactive fish gets osmium-base's vendor configuration, and the
     terminal tools osmium-apps brings are there."""
@@ -1100,6 +1117,7 @@ def main():
     ok &= check_snapper(s, sudo, args.first_boot or q is not None)
     ok &= check_migrations(s, sudo)
     ok &= check_fish(s)
+    ok &= check_quiet_boot(s, sudo)
     if q:
         ok &= check_desktop(s, sudo, q, args.shots, args.user, args.password)
     if args.first_boot:

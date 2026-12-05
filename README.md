@@ -33,9 +33,9 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   user migration 0002), zoxide and fzf's key bindings set up for
   interactive fish in `/usr/share/fish/vendor_conf.d/osmium.fish`. root
   keeps bash, and existing accounts keep their shell.
-- `osmium-desktop` — the desktop (see "The desktop" below): Hyprland,
-  DankMaterialShell, the greeter, audio, Bluetooth, the keyring, fonts
-  and theming, plus Osmium's Hyprland defaults in `/usr/share/osmium/hypr`
+- `osmium-desktop` — the desktop (see "The desktop" below): the boot
+  splash, Hyprland, DankMaterialShell, the greeter, audio, Bluetooth, the
+  keyring, fonts and theming, plus Osmium's Hyprland defaults in `/usr/share/osmium/hypr`
   and the starting user configuration in `/etc/skel`. (Hyprland's
   configuration lives here rather than in a separate
   `osmium-config-hyprland`: it only makes sense together with the shell.)
@@ -137,6 +137,21 @@ packages: osmium-base uses 0001-0999, osmium-desktop 1001-1999,
 osmium-apps 2001-2999.
 
 ## The desktop
+
+Booting shows Osmium's wordmark on black and nothing else until the
+greeter. The installer puts `quiet splash loglevel=3 rd.udev.log_level=3`
+on the kernel command line (before `kernel_cmdline_extra`, which can
+override them) and the `plymouth` hook in the initramfs, between `kms`
+and `sd-encrypt`. osmium-desktop brings Plymouth and its `osmium` theme
+(`/usr/share/plymouth/themes/osmium`): the stock two-step module, so if
+the TPM ever refuses to unlock root the recovery key prompt appears on
+the splash. The images are rendered from the installer's wordmark by
+`tools/render-plymouth-theme.py`. plymouth owns both files the default
+theme is read from, so system migration `1002-plymouth-theme` names it
+in `/etc/plymouth/plymouthd.conf` when no theme is set there, and
+rebuilds the initramfs. Plymouth quits with `--retain-splash`
+(osmium-desktop's `plymouth-quit.service.d/osmium.conf`), so the logo
+stays up until the greeter's Hyprland draws over it.
 
 The machine boots to `graphical.target` (systemd's default) and greetd
 (`display-manager.service`, enabled by osmium-desktop's preset) shows
