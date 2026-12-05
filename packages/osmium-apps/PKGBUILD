@@ -14,7 +14,10 @@ depends=(
   # Files: Nautilus with network, phone and camera mounts, and thumbnails
   # (images through glycin, which loupe brings; video through
   # ffmpegthumbnailer; PDFs through papers).
-  nautilus gvfs gvfs-mtp gvfs-smb gvfs-gphoto2 gvfs-afc ffmpegthumbnailer
+  # Network shares are found through avahi (mDNS/DNS-SD) and, for Windows
+  # machines and Samba servers that only announce themselves the Windows
+  # way, WS-Discovery (gvfs-wsdd).
+  nautilus gvfs gvfs-mtp gvfs-smb gvfs-wsdd gvfs-gphoto2 gvfs-afc ffmpegthumbnailer
   papers loupe showtime file-roller gnome-text-editor gnome-calculator gnome-disk-utility
 
   # Printing: CUPS, printers found on the network (avahi, cups-browsed),
@@ -27,6 +30,20 @@ depends=(
   # (Liberation) and Calibri and Cambria (Carlito, Caladea), so Office
   # documents keep their line and page breaks.
   libreoffice-fresh hunspell-en_us hyphen-en ttf-liberation ttf-carlito ttf-caladea
+
+  # GTK 4 and libadwaita apps, so they wear the palette like the rest:
+  # system monitors (Resources; Mission Center), disk usage, passwords and
+  # keys (Seahorse for the keyring, SSH and GPG; Secrets for KeePass files),
+  # scanning, the camera, audio (Decibels for a file, Amberol for music,
+  # Shortwave for radio, Sound Recorder), characters and fonts, clocks,
+  # writing ISOs to USB sticks, backups, Flatpak permissions and apps,
+  # RSS, torrents, Markdown, a colour picker, video trimming, remote
+  # desktops and a dconf editor.
+  resources mission-center baobab seahorse secrets simple-scan snapshot
+  decibels amberol shortwave gnome-sound-recorder gnome-characters
+  gnome-font-viewer gnome-clocks impression pika-backup flatseal warehouse
+  newsflash fragments apostrophe eyedropper video-trimmer gnome-connections
+  dconf-editor
 
   flatpak fwupd
 

@@ -821,6 +821,51 @@ def check_office(s, q, shots, env, hypr):
     return ok
 
 
+GTK_APPS = {
+    "resources": "org.gnome.Resources", "mission-center": "io.missioncenter.MissionCenter",
+    "baobab": "org.gnome.baobab", "seahorse": "org.gnome.seahorse.Application",
+    "secrets": "org.gnome.World.Secrets", "simple-scan": "org.gnome.SimpleScan",
+    "snapshot": "org.gnome.Snapshot", "decibels": "org.gnome.Decibels", "amberol": "io.bassi.Amberol",
+    "shortwave": "de.haeckerfelix.Shortwave", "gnome-sound-recorder": "org.gnome.SoundRecorder",
+    "gnome-characters": "org.gnome.Characters", "gnome-font-viewer": "org.gnome.font-viewer",
+    "gnome-clocks": "org.gnome.clocks", "impression": "io.gitlab.adhami3310.Impression",
+    "pika-backup": "org.gnome.World.PikaBackup", "flatseal": "com.github.tchx84.Flatseal",
+    "warehouse": "io.github.flattool.Warehouse", "newsflash": "io.gitlab.news_flash.NewsFlash",
+    "fragments": "de.haeckerfelix.Fragments", "apostrophe": "org.gnome.gitlab.somas.Apostrophe",
+    "eyedropper": "com.github.finefindus.eyedropper", "video-trimmer": "org.gnome.gitlab.YaLTeR.VideoTrimmer",
+    "gnome-connections": "org.gnome.Connections", "dconf-editor": "ca.desrt.dconf-editor",
+}
+
+
+def check_gtk_apps(s, q, shots, env, hypr):
+    """The GTK 4 apps are installed with their launcher entries, and one of
+    them (Resources) opens in the session; gvfs can find Windows-style
+    network shares."""
+    ok = True
+    rc, out = s.run("pacman -Q " + " ".join(GTK_APPS) + " gvfs-wsdd")
+    ok &= check("GTK apps and gvfs-wsdd are installed", rc == 0, out)
+    files = " ".join(f"/usr/share/applications/{d}.desktop" for d in GTK_APPS.values())
+    rc, out = s.run(f"ls {files} 2>&1 >/dev/null | head")
+    ok &= check("every GTK app has its launcher entry", rc == 0 and out.strip() == "", out)
+    s.run(f"{env} systemd-run --user --collect --quiet --unit=osmium-tour-resources-{int(time.time())} resources")
+    out = ""
+    for _ in range(30):
+        time.sleep(2)
+        out = s.run(f"{hypr} clients -j | jq -r '.[] | select(.class == \"org.gnome.Resources\") | .pid'")[1].strip()
+        if out:
+            break
+    shot(q, shots, "resources")
+    ok &= check("Resources opens (class org.gnome.Resources)", out != "", s.run(f"{hypr} clients | grep -E 'class:|title:'")[1])
+    if out:
+        pid = out.split()[0]
+        for _ in range(5):
+            if s.run(f"test -d /proc/{pid}")[0] != 0:
+                break
+            q.keys("meta_l-q")
+            time.sleep(3)
+    return ok
+
+
 def check_desktop(s, sudo, q, shots, user, password):
     """The graphical session: Hyprland and DMS run for the user in the homed
     home, the keyring is unlocked, portals, PipeWire, fonts, printing."""
@@ -1005,6 +1050,7 @@ def check_desktop(s, sudo, q, shots, user, password):
     ok &= check("the bar has DMS's power button", re.search(r"^[1-9]", out.strip(), re.M) is not None, out)
 
     ok &= check_office(s, q, shots, env, hypr)
+    ok &= check_gtk_apps(s, q, shots, env, hypr)
 
     rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)

@@ -43,11 +43,16 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   monitoring is built in) and dsearch (`dux-search`, below). (Hyprland's
   configuration lives here rather than in a separate
   `osmium-config-hyprland`: it only makes sense together with the shell.)
-- `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
-  and thumbnailers), Papers, Loupe, Showtime, File Roller, Text Editor,
-  Calculator, Disks, LibreOffice (see "Office" below), CUPS with
-  cups-browsed, avahi and nss-mdns, system-config-printer, Flatpak and
-  fwupd; and terminal tools:
+- `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs,
+  network shares found through avahi and WS-Discovery, and thumbnailers),
+  Papers, Loupe, Showtime, File Roller, Text Editor, Calculator, Disks,
+  LibreOffice (see "Office" below), CUPS with cups-browsed, avahi and
+  nss-mdns, system-config-printer, Flatpak and fwupd; GTK 4 apps:
+  Resources, Mission Center, Disk Usage Analyzer, Seahorse, Secrets,
+  Document Scanner, Snapshot, Decibels, Amberol, Shortwave, Sound
+  Recorder, Characters, Fonts, Clocks, Impression, Pika Backup, Flatseal,
+  Warehouse, NewsFlash, Fragments, Apostrophe, Eyedropper, Video Trimmer,
+  Connections and dconf Editor; and terminal tools:
   fastfetch, btop, nvtop, yazi, lazygit, eza, bat, fd, ripgrep, fzf,
   zoxide, tealdeer, duf and dust.
 - `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
