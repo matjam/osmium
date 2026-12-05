@@ -497,9 +497,24 @@ def shell_after_login(s, timeout):
     Osmium's accounts log in to fish with a Starship prompt, which no
     pattern matches reliably, so this asks the shell to print a marker
     (the same in fish and sh) until it answers. Then it switches to bash,
-    which the checks' commands are written for."""
+    which the checks' commands are written for. fish first asks the
+    terminal what it supports and waits up to 10 s for answers the serial
+    console never gives; text typed meanwhile can arrive mangled (a lone
+    quote leaves every later try inside a string). So this waits for
+    fish's prompt (its OSC 133 prompt mark, after the queries) before the
+    first try, and starts each retry with Ctrl+C, which clears the line;
+    never before the shell is up, where it could cut the login short."""
     deadline = time.monotonic() + timeout
+    try:
+        s.expect([r"\]133;A"], 60, fail=[r"Login incorrect"])
+    except TimeoutError:
+        pass  # a shell without the mark; the tries below still find it
+    first = True
     while True:
+        if not first:
+            s.send("\x03")
+            time.sleep(0.5)
+        first = False
         s.line("printf 'OSM-%s-SHELL\\n' \"$SHELL\"")
         try:
             _, m = s.expect([r"OSM-(/\S*)-SHELL"], 10, fail=[r"Login incorrect"])
