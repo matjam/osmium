@@ -1,0 +1,50 @@
+# EncomPlayer: a terminal music player styled after ENCOM OS-12, built
+# from upstream's tagged release source. Neither Arch nor the AUR has it;
+# Osmium builds the tag in a clean chroot like its own packages.
+# prepare() downloads the modules go.sum pins (Arch's Go packaging
+# guidelines), so build() and check() run offline.
+#
+# Not an Osmium package: pkgver is upstream's, and tools/build-packages
+# leaves it alone (it only rewrites PKGBUILDs whose source is the Osmium
+# tree).
+pkgname=encomplayer
+pkgver=1.8.0
+pkgrel=1
+pkgdesc='Terminal music player styled after ENCOM OS-12 from TRON Legacy, with rmpc keybindings'
+arch=(x86_64)
+url='https://github.com/matjam/encomplayer'
+license=(MIT)
+# MP3, FLAC, Ogg and WAV decode in-process; ffmpeg adds AAC, ALAC, Opus,
+# WavPack and the rest (osmium-apps already brings it).
+depends=(ffmpeg)
+makedepends=(go)
+options=(!debug)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/matjam/encomplayer/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('028251fa9db01015a247a5a916b7890747482cbe5bf46035d9a89cfa24e1032c')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath" GOFLAGS='-modcacherw'
+  go mod download
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath" GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw' GOPROXY=off
+  # As upstream's .goreleaser.yaml builds it: pure Go, version from the tag.
+  CGO_ENABLED=0 go build -ldflags "-X main.version=v$pkgver" -o encomplayer ./cmd/encomplayer
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export GOPATH="$srcdir/gopath" GOFLAGS='-trimpath -mod=readonly -modcacherw' GOPROXY=off
+  ./encomplayer --version | grep -qx "encomplayer v$pkgver"
+  CGO_ENABLED=0 go test ./...
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 encomplayer "$pkgdir"/usr/bin/encomplayer
+  install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+  install -Dm644 README.md "$pkgdir"/usr/share/doc/$pkgname/README.md
+}

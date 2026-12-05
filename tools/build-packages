@@ -79,6 +79,8 @@ fi
 # Dependencies first: packages that others depend on are built (and
 # installed into the build chroot with -I) before them.
 order=(osmium-keyring osmium-boot osmium-base dux-greeter dux-search)
+# Upstream apps osmium-apps depends on.
+order+=(penguin-mail encomplayer)
 if (( $# )); then
     pkgs=("$@")
 else

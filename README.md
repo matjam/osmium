@@ -55,18 +55,27 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   Connections and dconf Editor; and terminal tools:
   fastfetch, btop, nvtop, yazi, lazygit, eza, bat, fd, ripgrep, fzf,
   zoxide, tealdeer, duf and dust.
-- `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
-  built from upstream's tagged release: Arch's extra carries the shell but
-  not the greeter.
-- `dux-search` — `dsearch`, the indexed file search behind DMS's
-  launcher, built from upstream's tagged release (Arch does not package
-  it). Its user service, `dsearch.service`, is enabled by osmium-desktop's
-  preset and indexes the home; settings go in `~/.config/dsearch/config.toml`
-  (an example is in `/usr/share/doc/dux-search`).
+  Also Penguin Mail and EncomPlayer, from the packages below.
 
-`dux-greeter` and `dux-search` are the packages that are not Osmium's own;
-they keep upstream's version and sources (vendored Go modules, so the
-build needs no network).
+Four packages in `[osmium]` are not Osmium's own: upstream apps built
+from their tagged release source in the same clean chroot, because Arch
+does not carry them. They keep upstream's version.
+
+- `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`).
+  Arch's extra carries the shell but not the greeter.
+- `dux-search` — `dsearch`, the indexed file search behind DMS's
+  launcher. Its user service, `dsearch.service`, is enabled by
+  osmium-desktop's preset and indexes the home; settings go in
+  `~/.config/dsearch/config.toml` (an example is in
+  `/usr/share/doc/dux-search`).
+- `penguin-mail` — Penguin Mail, mail, calendar and contacts in GTK 4 and
+  libadwaita (Gmail, Microsoft, IMAP, OpenPGP, S/MIME). Upstream's release
+  builds compile in the project's Google and Microsoft sign-in clients
+  from CI secrets; Osmium's build has none, so a Gmail account signs in
+  through the app's "own Google project" setup or GNOME Online Accounts
+  (docs/setup.md upstream), and Microsoft sign-in is not offered.
+- `encomplayer` — EncomPlayer, a terminal music player; ffmpeg adds the
+  formats it does not decode itself.
 
 The presets in the packages are applied by the installer
 (`systemctl preset-all`) and after that by osmium-base's pacman hook

@@ -1,0 +1,68 @@
+# Penguin Mail: mail, calendar and contacts (Gmail, Microsoft, IMAP,
+# CalDAV/CardDAV, OpenPGP, S/MIME), GTK 4 and libadwaita, built from
+# upstream's tagged release source. Arch has no package and the AUR's
+# builds track their own maintainers; Osmium builds the tag in a clean
+# chroot like its own packages. prepare() downloads the locked crates
+# (Arch's Rust packaging guidelines), so build() and check() run offline.
+#
+# Gmail: release builds compile in the project's Google and Microsoft
+# OAuth clients from CI secrets (PENGUIN_MAIL_GOOGLE_CLIENT_ID/_SECRET,
+# PENGUIN_MAIL_MICROSOFT_CLIENT_ID; gmail/src/oauth.rs built_in_client).
+# This build has none, so a Google account signs in through the app's
+# "own Google project" setup, GNOME Online Accounts, or a client named in
+# the environment at run time (docs/setup.md), and Add Account offers no
+# Microsoft sign-in.
+#
+# Not an Osmium package: pkgver is upstream's, and tools/build-packages
+# leaves it alone (it only rewrites PKGBUILDs whose source is the Osmium
+# tree).
+pkgname=penguin-mail
+pkgver=1.1.1
+pkgrel=1
+pkgdesc='Mail and calendar: Gmail, Microsoft and IMAP accounts, Google Calendar, contacts, OpenPGP and S/MIME'
+arch=(x86_64)
+url='https://github.com/c9dev/penguin-mail'
+license=(GPL-3.0-or-later)
+# GOA is how a Google account signs in without a project of its own here;
+# gnome-online-accounts-gtk is its settings window outside GNOME.
+depends=(glibc libgcc gtk4 libadwaita webkitgtk-6.0 gnupg hicolor-icon-theme
+         gnome-online-accounts gnome-online-accounts-gtk)
+# appstream carries the ITS rules msgfmt needs to translate the metainfo.
+makedepends=(cargo gettext appstream)
+optdepends=('bubblewrap: run assistant skill scripts')
+# rustc links the C parts (aws-lc, SQLite) itself, and cannot read objects
+# built with makepkg's -flto.
+options=(!lto !debug)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/c9dev/penguin-mail/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('9c74b8200773bb4f68936ac05e6cecc1e7d16c4852331bdd2f441c88d5ca4bf0')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  # packaging-arch: the app leaves updates to pacman instead of offering
+  # to download a release.
+  cargo build --frozen --release -p mailrs -p mailrs-cli --features mailrs/packaging-arch
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  target/release/penguin-mail-cli --version | grep -qx "penguin-mail-cli $pkgver"
+  cargo test --frozen --release -p mailrs-domain
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  # Upstream's own layout script: binaries, icons, translations, desktop
+  # file and metainfo under /usr.
+  CARGO_TARGET_DIR=target scripts/stage.sh "$pkgdir/usr"
+  install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+  install -Dm644 README.md "$pkgdir"/usr/share/doc/$pkgname/README.md
+  install -Dm644 docs/setup.md "$pkgdir"/usr/share/doc/$pkgname/setup.md
+}
