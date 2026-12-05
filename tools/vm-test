@@ -203,6 +203,10 @@ fi
 # the live system's journal or the installed disk.
 # The answers file holds the password, so it stays out of the 9p share.
 # With --prompt-user it has no account: the first boot asks for it.
+# The installed cmdline gets the serial console, and loglevel=6 (after the
+# installer's quiet loglevel=3, so it wins) puts the kernel's "Linux
+# version" banner back on it: the tamper checks look for that line to
+# tell whether a tampered kernel started.
 account=""
 (( prompt )) || account="\"user_name\": \"$user\", \"real_name\": \"$real_name\", \"password\": \"$password\","
 cat > "$vm/answers.json" <<EOF
@@ -214,7 +218,7 @@ cat > "$vm/answers.json" <<EOF
   "keymap": "us",
   "confirm_erase": "/dev/vda",
   "recovery_key_file": "/run/osmium-test/recovery-key",
-  "kernel_cmdline_extra": "console=tty0 console=ttyS0,115200",
+  "kernel_cmdline_extra": "console=tty0 console=ttyS0,115200 loglevel=6",
   "skip_secure_boot_enroll": $([[ $mode == secureboot-later ]] && echo true || echo false)
 }
 EOF

@@ -54,14 +54,20 @@ type LimineEntry struct {
 // LimineConfig is the whole limine.conf.
 type LimineConfig struct {
 	TimeoutSeconds int
-	Entries        []LimineEntry
+	// Quiet hides Limine's menu and messages: the boot goes straight to
+	// the Plymouth splash, and a key pressed during the timeout brings the
+	// menu (with the snapshot entries) back.
+	Quiet   bool
+	Entries []LimineEntry
 }
 
 // DefaultLimineConfig returns the entry for the stock kernel. Arch's
 // linux preset no longer builds a fallback initramfs, so there is one.
+// The menu is hidden; two seconds is the window for a key that shows it.
 func DefaultLimineConfig(cmdline string) LimineConfig {
 	return LimineConfig{
-		TimeoutSeconds: 3,
+		TimeoutSeconds: 2,
+		Quiet:          true,
 		Entries: []LimineEntry{{
 			Title:   "Osmium",
 			Kernel:  BootFile{Path: "vmlinuz-linux"},
@@ -76,6 +82,9 @@ func (c LimineConfig) Render() string {
 	var b strings.Builder
 	b.WriteString("# Written by the Osmium installer.\n")
 	fmt.Fprintf(&b, "timeout: %d\n", c.TimeoutSeconds)
+	if c.Quiet {
+		b.WriteString("quiet: yes\n")
+	}
 	for _, e := range c.Entries {
 		fmt.Fprintf(&b, "\n/%s\n", e.Title)
 		b.WriteString("    protocol: linux\n")

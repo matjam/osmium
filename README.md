@@ -139,7 +139,8 @@ osmium-apps 2001-2999.
 ## The desktop
 
 Booting shows Osmium's wordmark on black and nothing else until the
-greeter. The installer puts `quiet splash loglevel=3 rd.udev.log_level=3`
+greeter. Limine's menu is hidden (`quiet: yes`, `timeout: 2`): press any
+key in those two seconds to get it, with the snapshot entries. The installer puts `quiet splash loglevel=3 rd.udev.log_level=3`
 on the kernel command line (before `kernel_cmdline_extra`, which can
 override them) and the `plymouth` hook in the initramfs, between `kms`
 and `sd-encrypt`. osmium-desktop brings Plymouth and its `osmium` theme

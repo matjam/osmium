@@ -163,7 +163,8 @@ func TestSmallFiles(t *testing.T) {
 func TestLimine(t *testing.T) {
 	got := DefaultLimineConfig("root=/dev/mapper/root rw").Render()
 	want := `# Written by the Osmium installer.
-timeout: 3
+timeout: 2
+quiet: yes
 
 /Osmium
     protocol: linux
