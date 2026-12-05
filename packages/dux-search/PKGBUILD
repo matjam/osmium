@@ -1,0 +1,63 @@
+# DankMaterialShell's file search service (now "Dux Search", binary
+# dsearch), built from upstream's release source. DMS's launcher finds
+# files through it: it looks for `dsearch` on PATH and the CLI asks the
+# running service (dsearch.service, a user unit) over its socket. Arch
+# has no package for it and the AUR has only -bin and -git builds; Osmium
+# builds the tagged release in a clean chroot like dux-greeter. The
+# tarball carries the vendored Go modules, so the build needs no network.
+# (It also carries upstream's prebuilt binaries in artifacts/, unused.)
+#
+# Not an Osmium package: pkgver is upstream's, and tools/build-packages
+# leaves it alone.
+pkgname=dux-search
+pkgver=2.1.1
+pkgrel=1
+pkgdesc='Indexed filesystem search service for the Dux Shell (DankMaterialShell) launcher'
+arch=(x86_64)
+url='https://github.com/duxlabs-dev/dux-search'
+license=(MIT)
+depends=(glibc)
+makedepends=(go)
+provides=("dsearch=$pkgver" "danksearch=$pkgver")
+conflicts=(dsearch danksearch dux-search-bin dux-search-git dsearch-bin dsearch-git)
+options=(!debug)
+source=("https://github.com/duxlabs-dev/dux-search/releases/download/v$pkgver/dsearch-$pkgver.tar.gz")
+sha256sums=('6c3180c7b6847692731dc47f2ee5ba6504fb7a362a6757ab2003d34d8c6e883c')
+
+prepare() {
+  cd "dsearch-$pkgver"
+  # Upstream's unit runs /usr/local/bin/dsearch (its `make install`).
+  sed 's|/usr/local/bin/dsearch|/usr/bin/dsearch|' assets/dsearch.service > dsearch.service
+  grep -qx 'ExecStart=/usr/bin/dsearch serve' dsearch.service
+}
+
+build() {
+  cd "dsearch-$pkgver"
+  # Pure Go, built without cgo as upstream's Makefile does.
+  export CGO_ENABLED=0
+  export GOFLAGS='-buildmode=pie -trimpath -mod=vendor -modcacherw'
+  export GOPATH="$srcdir/gopath"
+  local time
+  time="$(date -u -d "@${SOURCE_DATE_EPOCH:-0}" '+%Y-%m-%d_%H:%M:%S')"
+  go build -ldflags "-s -w -X main.Version=$pkgver -X main.buildTime=$time -X main.commit=v$pkgver" \
+    -o bin/dsearch ./cmd/dsearch
+}
+
+check() {
+  cd "dsearch-$pkgver"
+  export CGO_ENABLED=0
+  export GOFLAGS='-trimpath -mod=vendor -modcacherw'
+  export GOPATH="$srcdir/gopath"
+  go test ./internal/...
+  # The version DMS reads to pick its search features.
+  bin/dsearch version --json | grep -q "\"version\": *\"$pkgver\""
+}
+
+package() {
+  cd "dsearch-$pkgver"
+  install -Dm755 bin/dsearch "$pkgdir"/usr/bin/dsearch
+  install -Dm644 dsearch.service "$pkgdir"/usr/lib/systemd/user/dsearch.service
+  install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+  install -Dm644 README.md "$pkgdir"/usr/share/doc/$pkgname/README.md
+  install -Dm644 config.example.toml "$pkgdir"/usr/share/doc/$pkgname/config.example.toml
+}

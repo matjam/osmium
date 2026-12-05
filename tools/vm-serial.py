@@ -777,6 +777,53 @@ def check_desktop(s, sudo, q, shots, user, password):
     print(out.strip())
     ok &= check("DMS draws its bar and wallpaper (layer surfaces)", re.search(r"namespace: dms", out) is not None, out)
 
+    # DMS's optional helpers: khal (calendar events), qt6-imageformats
+    # (WebP/TIFF wallpapers), dgop (the monitor CLI DMS themes) and dsearch
+    # (launcher file search, a user service).
+    # (Arch's dux-gop reports "dgop version dev": its build sets no version.)
+    rc, out = s.run("pacman -Q khal qt6-imageformats dux-gop dux-search && dgop version && dgop memory >/dev/null && dsearch version --json")
+    print(out.strip())
+    ok &= check("khal, qt6-imageformats, dux-gop and dux-search are installed; dgop and dsearch run",
+                rc == 0 and all(f"\n{p} " in "\n" + out for p in ["khal", "qt6-imageformats", "dux-gop", "dux-search"])
+                and re.search(r"^dgop version ", out, re.M) is not None and '"index_schema"' in out, out)
+    for _ in range(20):
+        rc, out = s.run(f"{env} systemctl --user is-active dsearch.service; {env} timeout 20 dsearch index status 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g'")
+        if out.split()[:1] == ["active"] and "Index Statistics (server)" in out:
+            break
+        time.sleep(3)
+    print(out.strip())
+    ok &= check("dsearch.service is active and the dsearch CLI reaches it",
+                out.split()[:1] == ["active"] and "Index Statistics (server)" in out, out)
+    # A new file is found the way the launcher looks for it: the service's
+    # watcher indexes it and `dsearch search` answers.
+    s.run("mkdir -p ~/Documents && echo probe > ~/Documents/osmium-dsearch-probe.txt")
+    for _ in range(20):
+        time.sleep(3)
+        rc, out = s.run(f"{env} timeout 20 dsearch search osmium-dsearch-probe --json 2>&1")
+        if "Documents/osmium-dsearch-probe.txt" in out:
+            break
+    ok &= check("dsearch finds a new file in the home (watcher and search)",
+                "Documents/osmium-dsearch-probe.txt" in out, out)
+    s.run("rm -f ~/Documents/osmium-dsearch-probe.txt")
+    # DMS runs its dgop matugen template only when it finds dgop on PATH.
+    for _ in range(20):
+        rc, out = s.run("test -s ~/.config/dgop/colors.json && head -c 200 ~/.config/dgop/colors.json")
+        if rc == 0:
+            break
+        time.sleep(3)
+    ok &= check("DMS found dgop: it wrote dgop's colours (~/.config/dgop/colors.json)", rc == 0, out)
+    rc, out = s.run(f"{env} timeout 90 dms doctor --json 2>/dev/null")
+    try:
+        doctor = {r["name"]: r for r in json.loads(out[out.index("{"):])["results"]}
+    except (ValueError, KeyError) as e:
+        doctor = {}
+        print(f"dms doctor --json: {e}\n{out.strip()[-2000:]}")
+    found = {n: (doctor.get(n) or {}).get("status", "absent") + ": " + (doctor.get(n) or {}).get("message", "")
+             for n in ["khal", "dux-search", "qt6-imageformats"]}
+    print(f"dms doctor: {found}")
+    ok &= check("dms doctor finds khal, dux-search (dsearch) and qt6-imageformats",
+                all(v.startswith("ok: ") for v in found.values()), str(found))
+
     rc, out = s.run(f"homectl inspect {user} --no-pager | grep -E 'State|Storage'; findmnt -no SOURCE,FSTYPE /home/{user}")
     ok &= check("the home is the homed LUKS home, active", "luks" in out and "/dev/mapper/home-" in out and "active" in out, out)
 

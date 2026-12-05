@@ -22,6 +22,14 @@ depends=(
   dux-shell quickshell accountsservice matugen cava qt6-multimedia qt6ct
   cups-pk-helper power-profiles-daemon networkmanager wtype i2c-tools
   cliphist wl-clipboard
+  khal              # calendar events in DMS's clock popout
+  qt6-imageformats  # WebP, TIFF and other wallpaper formats in the shell
+  # dgop, the system monitor CLI whose colours DMS themes (Arch ships it
+  # as dux-gop; DMS's own monitoring is built into the shell)
+  dux-gop
+  # dsearch, the launcher's file search (dux-search, built into [osmium];
+  # its user service is enabled by preset)
+  dux-search
 
   # Boot: Plymouth shows Osmium's logo (its theme, made the default by
   # system migration 1002) from the initramfs until the greeter

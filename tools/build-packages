@@ -78,7 +78,7 @@ fi
 
 # Dependencies first: packages that others depend on are built (and
 # installed into the build chroot with -I) before them.
-order=(osmium-keyring osmium-boot osmium-base dux-greeter)
+order=(osmium-keyring osmium-boot osmium-base dux-greeter dux-search)
 if (( $# )); then
     pkgs=("$@")
 else

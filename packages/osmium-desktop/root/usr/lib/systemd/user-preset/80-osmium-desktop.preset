@@ -2,6 +2,8 @@
 # DankMaterialShell starts with the graphical session (hyprland-session.target
 # pulls in graphical-session.target, which wants dms.service).
 enable dms.service
+# dsearch indexes the home for DMS's launcher file search.
+enable dsearch.service
 enable pipewire.socket
 enable pipewire-pulse.socket
 enable wireplumber.service

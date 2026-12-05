@@ -36,7 +36,11 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
 - `osmium-desktop` — the desktop (see "The desktop" below): the boot
   splash, Hyprland, DankMaterialShell, the greeter, audio, Bluetooth, the
   keyring, fonts and theming, plus Osmium's Hyprland defaults in `/usr/share/osmium/hypr`
-  and the starting user configuration in `/etc/skel`. (Hyprland's
+  and the starting user configuration in `/etc/skel`. DMS's optional
+  helpers come with it: khal (calendar events in the clock popout),
+  qt6-imageformats (WebP, TIFF and other wallpaper formats), dgop (Arch's
+  `dux-gop`: the system monitor CLI, which DMS themes; the shell's own
+  monitoring is built in) and dsearch (`dux-search`, below). (Hyprland's
   configuration lives here rather than in a separate
   `osmium-config-hyprland`: it only makes sense together with the shell.)
 - `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
@@ -46,8 +50,17 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   fastfetch, btop, nvtop, yazi, lazygit, eza, bat, fd, ripgrep, fzf,
   zoxide, tealdeer, duf and dust.
 - `dux-greeter` — DankMaterialShell's greetd greeter (`dms-greeter`),
-  built from upstream's tagged release. It is the one package that is not
-  Osmium's own: Arch's extra carries the shell but not the greeter.
+  built from upstream's tagged release: Arch's extra carries the shell but
+  not the greeter.
+- `dux-search` — `dsearch`, the indexed file search behind DMS's
+  launcher, built from upstream's tagged release (Arch does not package
+  it). Its user service, `dsearch.service`, is enabled by osmium-desktop's
+  preset and indexes the home; settings go in `~/.config/dsearch/config.toml`
+  (an example is in `/usr/share/doc/dux-search`).
+
+`dux-greeter` and `dux-search` are the packages that are not Osmium's own;
+they keep upstream's version and sources (vendored Go modules, so the
+build needs no network).
 
 The presets in the packages are applied by the installer
 (`systemctl preset-all`) and after that by osmium-base's pacman hook
