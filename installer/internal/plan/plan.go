@@ -71,8 +71,11 @@ var Subvolumes = []Subvolume{
 // pipewire-jack is named explicitly because pacman only prefers a
 // provider that is itself a target: ffmpeg and cava depend on "jack",
 // and without it pacman picks jack2, which conflicts with the
-// pipewire-jack that osmium-desktop depends on.
-var Packages = []string{"osmium-base", "osmium-boot", "osmium-desktop", "osmium-apps", "pipewire-jack"}
+// pipewire-jack that osmium-desktop depends on. chaotic-keyring and
+// chaotic-mirrorlist come from Chaotic-AUR, for the [chaotic-aur] entry
+// PacmanConf writes: they keep its key and servers up to date.
+var Packages = []string{"osmium-base", "osmium-boot", "osmium-desktop", "osmium-apps", "pipewire-jack",
+	"chaotic-keyring", "chaotic-mirrorlist"}
 
 // BootTool is osmium-boot on the installed system (from its package).
 const BootTool = "/usr/bin/osmium-boot"

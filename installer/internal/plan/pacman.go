@@ -15,20 +15,28 @@ import (
 // which the installer copies in. Arch's own repositories use
 // ArchMirrorlist, also owned by osmium-base, so Osmium's choice of mirrors
 // is updated like any other package file.
+//
+// Chaotic-AUR supplies prebuilt AUR packages Osmium does not build itself
+// (google-chrome). It is listed last, so a package that Arch or Osmium
+// also carries always comes from them. Its servers and key come from its
+// own chaotic-mirrorlist and chaotic-keyring, which the installer
+// pacstraps (see Packages).
 const (
-	RepoName         = "osmium"
-	RepoDir          = "/var/lib/osmium/repo"
-	OsmiumMirrorlist = "/etc/pacman.d/osmium-mirrorlist"
-	ArchMirrorlist   = "/etc/pacman.d/osmium-arch-mirrorlist"
-	stockMirrorlist  = "/etc/pacman.d/mirrorlist"
+	RepoName          = "osmium"
+	RepoDir           = "/var/lib/osmium/repo"
+	OsmiumMirrorlist  = "/etc/pacman.d/osmium-mirrorlist"
+	ArchMirrorlist    = "/etc/pacman.d/osmium-arch-mirrorlist"
+	stockMirrorlist   = "/etc/pacman.d/mirrorlist"
+	ChaoticRepo       = "chaotic-aur"
+	ChaoticMirrorlist = "/etc/pacman.d/chaotic-mirrorlist"
 )
 
 var errNoCore = errors.New("pacman.conf has no [core] section")
 
 // PacmanConf rewrites pacman's stock pacman.conf for Osmium: [osmium] goes
-// above [core], and the Arch repositories include Osmium's mirror list
-// instead of the stock one. Everything else is left as pacman ships it.
-// It is idempotent.
+// above [core], [chaotic-aur] after every other repository, and the Arch
+// repositories include Osmium's mirror list instead of the stock one.
+// Everything else is left as pacman ships it. It is idempotent.
 func PacmanConf(stock string) (string, error) {
 	lines := strings.SplitAfter(stock, "\n")
 	var out []string
@@ -46,6 +54,12 @@ func PacmanConf(stock string) (string, error) {
 	}
 	if !inserted {
 		return "", errNoCore
+	}
+	if !strings.Contains(stock, "\n["+ChaoticRepo+"]") {
+		if last := out[len(out)-1]; !strings.HasSuffix(last, "\n") {
+			out = append(out, "\n")
+		}
+		out = append(out, fmt.Sprintf("\n[%s]\nInclude = %s\n", ChaoticRepo, ChaoticMirrorlist))
 	}
 	return strings.Join(out, ""), nil
 }

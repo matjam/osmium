@@ -19,8 +19,13 @@ func TestPacmanConf(t *testing.T) {
 	osmium := strings.Index(got, "[osmium]\nInclude = /etc/pacman.d/osmium-mirrorlist\n")
 	core := strings.Index(got, "\n[core]\nInclude = /etc/pacman.d/osmium-arch-mirrorlist\n")
 	extra := strings.Index(got, "\n[extra]\nInclude = /etc/pacman.d/osmium-arch-mirrorlist\n")
-	if osmium < 0 || core < osmium || extra < core {
+	chaotic := strings.Index(got, "\n[chaotic-aur]\nInclude = /etc/pacman.d/chaotic-mirrorlist\n")
+	if osmium < 0 || core < osmium || extra < core || chaotic < extra {
 		t.Errorf("pacman.conf:\n%s", got)
+	}
+	// Chaotic-AUR is the last repository, so Arch and Osmium win.
+	if strings.Contains(got[chaotic+1:], "\n[") {
+		t.Errorf("[chaotic-aur] is not last:\n%s", got)
 	}
 	// Commented-out stock lines and the options are untouched.
 	if !strings.Contains(got, "#Include = /etc/pacman.d/mirrorlist\n") || !strings.Contains(got, "SigLevel    = Required DatabaseOptional\n") {

@@ -266,6 +266,77 @@ def check_repo(s, sudo, key_fpr):
     return ok
 
 
+# The Chaotic-AUR keys the ISO pins (see the README); the installed
+# system must trust them through chaotic-keyring.
+CHAOTIC_TRUSTED = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "../iso/airootfs/usr/share/pacman/keyrings/chaotic-trusted")
+
+
+def check_chaotic(s, sudo):
+    """Chaotic-AUR is the last repository, its keys are trusted, and its
+    keyring, mirror list and Chrome came from it, signed."""
+    ok = True
+    rc, out = s.run("pacman-conf --repo-list")
+    repos = out.split()
+    ok &= check("[chaotic-aur] is the last repository", rc == 0 and repos[-1:] == ["chaotic-aur"] and "core" in repos, out)
+    rc, out = s.run("grep -A2 '^\\[chaotic-aur\\]' /etc/pacman.conf; grep -c '^Server' /etc/pacman.d/chaotic-mirrorlist")
+    ok &= check("[chaotic-aur] uses chaotic-mirrorlist, with servers, and default signature checking",
+                "Include = /etc/pacman.d/chaotic-mirrorlist" in out and "SigLevel" not in out
+                and re.search(r"^[1-9]\d*$", out, re.M) is not None, out)
+    fprs = [l.split(":")[0] for l in open(CHAOTIC_TRUSTED) if l.strip()]
+    for fpr in fprs:
+        rc, out = sudo(f"sh -c 'pacman-key --list-keys {fpr} && pacman-key --list-sigs {fpr}'")
+        print(out.strip())
+        ok &= check(f"Chaotic-AUR key {fpr} is locally signed and fully trusted",
+                    rc == 0 and fpr in out.replace(" ", "") and "Pacman Keyring Master Key" in out
+                    and re.search(r"\[\s*(full|ultimate)\s*\]", out) is not None, out)
+    rc, out = s.run("pacman -Sl chaotic-aur | grep -E '^chaotic-aur (chaotic-keyring|chaotic-mirrorlist|google-chrome) '")
+    print(out.strip())
+    ok &= check("chaotic-keyring, chaotic-mirrorlist and google-chrome are installed from [chaotic-aur]",
+                all(re.search(rf"^chaotic-aur {p} \S+ \[installed\]", out, re.M)
+                    for p in ("chaotic-keyring", "chaotic-mirrorlist", "google-chrome")), out)
+    rc, out = s.run("LANG=C pacman -Qi chaotic-keyring chaotic-mirrorlist google-chrome | grep -E '^(Name|Validated By)'")
+    ok &= check("they were validated by their signatures",
+                rc == 0 and len(re.findall(r"^Validated By\s*:.*\bSignature\b", out, re.M)) == 3, out)
+    rc, out = sudo("pacman -Sy --noconfirm 2>&1", timeout=600)
+    print(out[-1500:])
+    ok &= check("pacman -Sy works with [chaotic-aur]", rc == 0 and "chaotic-aur" in out, out[-1500:])
+    return ok
+
+
+def check_chrome(s, q, shots, env, hypr):
+    """Chrome opens as a native Wayland client: as the launcher starts it,
+    then with a throwaway profile and no first-run screens."""
+    ok = True
+    find = (f"{hypr} clients -j | jq -r '.[] | select(.class | test(\"chrome\"; \"i\")) | "
+            "\"chrome-window \\(.class) xwayland=\\(.xwayland)\"'")
+    runs = (("default", ""), ("fresh-profile", "--user-data-dir=/tmp/osmium-chrome --no-first-run"))
+    for name, flags in runs:
+        unit = f"osmium-chrome-{name}-{int(time.time())}"
+        s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} google-chrome-stable {flags}")
+        wins = []
+        for _ in range(30):
+            time.sleep(2)
+            wins = re.findall(r"^chrome-window (\S+) xwayland=(\w+)", s.run(find)[1], re.M)
+            if wins:
+                break
+        time.sleep(5)
+        shot(q, shots, f"chrome-{name}")
+        print(f"chrome ({name}) windows: {wins}")
+        print(s.run(f"pgrep -u $(id -u) -a chrome | grep -v -- --type= | head -n 3")[1].strip())
+        ok &= check(f"Chrome ({name}) opens a window", bool(wins),
+                    s.run(f"journalctl --user -u {unit} -n 30 --no-pager -o cat")[1])
+        ok &= check(f"Chrome ({name}) is a Wayland client (xwayland: 0)", bool(wins) and all(x == "false" for _, x in wins), str(wins))
+        s.run(f"{env} systemctl --user stop {unit}")
+        for _ in range(15):
+            time.sleep(2)
+            if "chrome-window" not in s.run(find)[1]:
+                break
+        ok &= check(f"Chrome ({name}) closes", "chrome-window" not in s.run(find)[1])
+    s.run("rm -rf /tmp/osmium-chrome")
+    return ok
+
+
 def check_crypttab(s, sudo):
     ok = True
     rc, out = sudo("cat /etc/crypttab; test -e /etc/crypttab.initramfs && echo LEGACY")
@@ -871,6 +942,7 @@ def check_desktop(s, sudo, q, shots, user, password):
     rc, out = s.run("grep -c powerMenuButton ~/.config/dms/settings.json")
     ok &= check("the bar has DMS's power button", re.search(r"^[1-9]", out.strip(), re.M) is not None, out)
 
+    ok &= check_chrome(s, q, shots, env, hypr)
     rc, out = s.run(f"{env} systemctl --user --failed --no-legend --plain | tee /dev/stderr | wc -l")
     count = re.search(r"(\d+)\s*$", out)
     ok &= check("no failed user units", count is not None and count.group(1) == "0", out)
@@ -1118,6 +1190,8 @@ def main():
     ok &= check_migrations(s, sudo)
     ok &= check_fish(s)
     ok &= check_quiet_boot(s, sudo)
+    if q or args.first_boot:
+        ok &= check_chaotic(s, sudo)
     if q:
         ok &= check_desktop(s, sudo, q, args.shots, args.user, args.password)
     if args.first_boot:
