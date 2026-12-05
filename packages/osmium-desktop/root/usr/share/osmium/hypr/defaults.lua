@@ -42,6 +42,11 @@ hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 hl.env("SDL_VIDEODRIVER", "wayland,x11")
 -- Programs that open a terminal (DMS, desktop files with Terminal=true).
 hl.env("TERMINAL", "ghostty")
+-- The session type, which pam_systemd gives Hyprland but not the systemd
+-- user manager, from which DMS and the apps its launcher starts take
+-- their environment. Chrome picks Wayland over XWayland by it. The third
+-- argument exports it to systemd and D-Bus activation.
+hl.env("XDG_SESSION_TYPE", "wayland", true)
 
 -- Gaps, border, rounding and resize_on_border match what DMS writes to
 -- ~/.config/hypr/dms/layout.lua from its own settings (its corner

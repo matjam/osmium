@@ -305,25 +305,37 @@ def check_chaotic(s, sudo):
 
 
 def check_chrome(s, q, shots, env, hypr):
-    """Chrome opens as a native Wayland client: as the launcher starts it,
-    then with a throwaway profile and no first-run screens."""
+    """Chrome opens as a native Wayland client: as DMS's launcher starts it
+    (a scope with DMS's environment), then with a throwaway profile and no
+    first-run screens. Chrome picks Wayland by XDG_SESSION_TYPE, which
+    Osmium's Hyprland defaults export to the session."""
     ok = True
-    find = (f"{hypr} clients -j | jq -r '.[] | select(.class | test(\"chrome\"; \"i\")) | "
+    rc, out = s.run("tr '\\0' '\\n' < /proc/$(pgrep -u $(id -u) -x qs | head -n1)/environ | grep -E '^(XDG_SESSION_TYPE|WAYLAND_DISPLAY)='")
+    ok &= check("DMS (and so its launcher's apps) runs with XDG_SESSION_TYPE=wayland", "XDG_SESSION_TYPE=wayland" in out, out)
+    # The first-run terms dialog has Chrome's name in its title, not its class.
+    find = (f"{hypr} clients -j | jq -r '.[] | select((.class + \" \" + .title) | test(\"chrome\"; \"i\")) | "
             "\"chrome-window \\(.class) xwayland=\\(.xwayland)\"'")
-    runs = (("default", ""), ("fresh-profile", "--user-data-dir=/tmp/osmium-chrome --no-first-run"))
-    for name, flags in runs:
-        unit = f"osmium-chrome-{name}-{int(time.time())}"
-        s.run(f"{env} systemd-run --user --collect --quiet --unit={unit} google-chrome-stable {flags}")
+    t = int(time.time())
+    runs = (
+        ("default", f"osmium-chrome-default-{t}.scope",
+         "(xargs -0 -a /proc/$(pgrep -u $(id -u) -x qs | head -n1)/environ sh -c "
+         "'exec env -i \"$@\" systemd-run --user --scope --collect --quiet "
+         f"--unit=osmium-chrome-default-{t} google-chrome-stable' _ >/dev/null 2>&1 &)"),
+        ("fresh-profile", f"osmium-chrome-fresh-{t}.service",
+         f"{env} systemd-run --user --collect --quiet --unit=osmium-chrome-fresh-{t} "
+         "google-chrome-stable --user-data-dir=/tmp/osmium-chrome --no-first-run"),
+    )
+    for name, unit, cmd in runs:
+        s.run(cmd)
         wins = []
         for _ in range(30):
             time.sleep(2)
-            wins = re.findall(r"^chrome-window (\S+) xwayland=(\w+)", s.run(find)[1], re.M)
+            wins = re.findall(r"^chrome-window (\S*) xwayland=(\w+)", s.run(find)[1], re.M)
             if wins:
                 break
         time.sleep(5)
         shot(q, shots, f"chrome-{name}")
         print(f"chrome ({name}) windows: {wins}")
-        print(s.run(f"pgrep -u $(id -u) -a chrome | grep -v -- --type= | head -n 3")[1].strip())
         ok &= check(f"Chrome ({name}) opens a window", bool(wins),
                     s.run(f"journalctl --user -u {unit} -n 30 --no-pager -o cat")[1])
         ok &= check(f"Chrome ({name}) is a Wayland client (xwayland: 0)", bool(wins) and all(x == "false" for _, x in wins), str(wins))

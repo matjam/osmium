@@ -39,7 +39,8 @@ Osmium is a pacman repository, `osmium`, plus the ISO. The packages:
   and the starting user configuration in `/etc/skel`. (Hyprland's
   configuration lives here rather than in a separate
   `osmium-config-hyprland`: it only makes sense together with the shell.)
-- `osmium-apps` — the applications: Ghostty, Firefox, Nautilus (with gvfs
+- `osmium-apps` — the applications: Ghostty, Firefox, Google Chrome (from
+  Chaotic-AUR, see below), Nautilus (with gvfs
   and thumbnailers), Papers, Loupe, Showtime, File Roller, Text Editor,
   Calculator, Disks, CUPS with cups-browsed, avahi and nss-mdns,
   system-config-printer, Flatpak and fwupd; and terminal tools:
@@ -62,7 +63,8 @@ disabled. What has been applied is recorded in `/var/lib/osmium/presets`.
 Only machine-specific files stay written by the installer: fstab,
 crypttab, hostname, hosts, locale, vconsole, limine.conf, mkinitcpio's
 HOOKS, snapper's root config (copied from the template) and pacman.conf
-(the stock file with `[osmium]` added above `[core]`).
+(the stock file with `[osmium]` added above `[core]` and `[chaotic-aur]`
+after everything else).
 
 Build the packages and the repository (needs `devtools`; uses sudo for
 the chroot):
@@ -110,6 +112,46 @@ whose servers are in `/etc/pacman.d/osmium-mirrorlist` (owned by
 osmium-base): for now `Server = file:///var/lib/osmium/repo`, so
 `pacman -Syu` works with no repository host. Moving the repository to a
 web host is a one-line change to that file in osmium-base.
+
+### Chaotic-AUR
+
+Osmium does not build and sign everything itself: packages that only
+the AUR has come prebuilt from [Chaotic-AUR](https://aur.chaotic.cx).
+For now that is Google Chrome (`google-chrome`, which osmium-apps depends
+on, so `[osmium]` is only installable with `[chaotic-aur]` configured;
+every Osmium install has it).
+
+Repository order is the rule that keeps this safe: `[osmium]`, `[core]`,
+`[extra]`, then `[chaotic-aur]` last, so a package Arch or Osmium also
+carries always comes from them, never from Chaotic-AUR. `[chaotic-aur]`
+keeps pacman's default `SigLevel` and reads its servers from
+`/etc/pacman.d/chaotic-mirrorlist`.
+
+Trust is pinned in this repository, not fetched at install time.
+Chaotic-AUR's own instructions fetch key `3056513887B78AEB` from a
+keyserver; Osmium instead carries Chaotic-AUR's two master keys, the ones
+its `chaotic-trusted` lists, in the ISO's
+`iso/airootfs/usr/share/pacman/keyrings/` (`chaotic.gpg` and
+`chaotic-trusted`):
+
+    EF925EA60F33D0CB85C44AD13056513887B78AEB  Pedro Henrique Lara Campos (3056513887B78AEB)
+    67BF8CA6DA181643C9723B4ED6C9442437365605  TNE (Garuda Linux)
+
+The live system's `pacman-init` populates them like Arch's own keys
+(imported and locally signed), so pacstrap checks `chaotic-keyring`,
+`chaotic-mirrorlist` and `google-chrome` against them. Both are needed:
+Chaotic-AUR signs with either (Chrome currently with TNE's). The installer
+pacstraps `chaotic-keyring` and `chaotic-mirrorlist` explicitly, because
+the `pacman.conf` it writes includes the mirror list. On the installed
+system those two packages own Chaotic-AUR's keys (`pacman-key --populate
+chaotic`) and servers and update them like any other package; the ISO's
+copy is only the starting point. If Chaotic-AUR ever signs with a key not
+pinned here, installs fail at pacstrap until the files on the ISO are
+updated (export the new key from a `chaotic-keyring` checked against the
+current pins). Redistributing their keys in osmium-keyring instead would
+re-trust a key on every osmium-keyring upgrade even after chaotic-keyring
+revoked it, and re-signing their packages into `[osmium]` would shadow
+their updates, since `[osmium]` comes first.
 
 ## Configuration layering and migrations
 
@@ -200,6 +242,15 @@ press:
 | Ghostty | the `dankcolors` theme, live |
 | Firefox | its built-in system theme: dark from the portal, and with `widget.gtk.libadwaita-colors.enabled` off it reads the GTK 3 theme, so the tab strip takes the palette's header bar colour. The toolbar and Firefox's own accent stay Firefox's (no add-on, nothing downloaded). File chooser through the portal (`/usr/lib/firefox/browser/defaults/preferences/osmium.js`) |
 | The greeter | each account's theme is published to the greeter's per-user slot (`osmium-greeter-profile.path`), so the login screen shows the last user's wallpaper and palette. Osmium's dux-greeter build also lists homed's UID range (60001-60513), which upstream's user list leaves out |
+
+Google Chrome is a native Wayland client. Chrome picks Wayland or
+XWayland by `XDG_SESSION_TYPE`, which pam_systemd gives Hyprland but not
+the systemd user manager that DMS (and so every app its launcher starts)
+takes its environment from; Osmium's Hyprland defaults export it there
+(`hl.env("XDG_SESSION_TYPE", "wayland", true)`), so no Chrome flags are
+needed. Chrome follows the dark preference and keeps its own theme rather
+than the palette (its Appearance settings offer a GTK mode). Its first start
+asks to accept Google's additional terms of service.
 
 Dark everywhere: `color-scheme` is `prefer-dark` (DMS keeps it in step
 with its own light/dark mode), which xdg-desktop-portal-gtk hands to
@@ -362,7 +413,9 @@ the subvolumes, the Limine hashes and signatures, snapper, the snapshot
 boot entries, the migrations (system and user), `/etc/crypttab`, and that
 no unit failed. On that first boot it checks the `[osmium]` repository
 (listed first, signed and verified, the key in pacman's keyring,
-`pacman -Syu`), then reinstalls the kernel with pacman and checks snap-pac
+`pacman -Syu`) and Chaotic-AUR (listed last, its pinned keys locally
+signed, chaotic-keyring, chaotic-mirrorlist and Chrome installed from it
+and verified, `pacman -Sy`), then reinstalls the kernel with pacman and checks snap-pac
 snapshotted it and the hooks refreshed the boot chain; a second boot then
 checks the updated system still boots without a password. The last
 regular boot writes a marker to `/` and sets Limine's one-shot entry
@@ -387,7 +440,7 @@ host's GPU renders (`-device virtio-vga-gl -display
 egl-headless,rendernode=/dev/dri/renderD128`; needs `qemu-ui-egl-headless`
 and a host render node, chosen with `OSMIUM_RENDER_NODE`). It logs in
 through the greeter by sending keys over QMP, checks the session on the
-serial console (Hyprland and DMS for the user, the homed home, the login
+serial console (Hyprland and DMS for the user, the homed home, Chaotic-AUR, the login
 keyring unlocked, portals, PipeWire, fonts, printing and other services, no
 failed units), opens a terminal, Nautilus, the launcher and the keybind
 cheat sheet through their keybindings and saves a screendump of each in
@@ -395,6 +448,8 @@ cheat sheet through their keybindings and saves a screendump of each in
 the frames come from QEMU's VNC server on a unix socket (`tools/qmp.py`).
 `OSMIUM_REUSE_INSTALL=1 tools/vm-test --desktop --skip-build` boots the
 disk the last desktop run installed again, for iterating on the session.
+It opens Google Chrome twice, as DMS's launcher would and with a
+throwaway profile, and checks each is a Wayland client, not XWayland.
 It then tours the apps (Nautilus, Papers, Text Editor, qt6ct, Ghostty,
 Firefox and its file chooser, a polkit prompt answered with the password, a
 notification, the lock screen), changes the wallpaper to a copper one,
