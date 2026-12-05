@@ -28,20 +28,25 @@ end)
 -- (or DMS's Displays page, which writes ~/.config/hypr/dms/outputs.lua).
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
 
--- Environment for the whole session (Hyprland exports it to systemd and
--- D-Bus activated programs too).
-hl.env("XCURSOR_THEME", "Adwaita")
-hl.env("XCURSOR_SIZE", "24")
-hl.env("HYPRCURSOR_SIZE", "24")
+-- Environment for the whole session. The third argument exports each to
+-- the systemd user manager and D-Bus activation: DMS runs from the user
+-- manager and the apps its launcher starts take their environment from
+-- it, so without it they would miss these.
+hl.env("XCURSOR_THEME", "Adwaita", true)
+hl.env("XCURSOR_SIZE", "24", true)
+hl.env("HYPRCURSOR_SIZE", "24", true)
 -- Qt follows the DMS colours through qt6ct (~/.config/qt6ct).
-hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
-hl.env("QT_QPA_PLATFORMTHEME_QT6", "qt6ct")
-hl.env("QT_QPA_PLATFORM", "wayland;xcb")
-hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
-hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
-hl.env("SDL_VIDEODRIVER", "wayland,x11")
+hl.env("QT_QPA_PLATFORMTHEME", "qt6ct", true)
+hl.env("QT_QPA_PLATFORMTHEME_QT6", "qt6ct", true)
+hl.env("QT_QPA_PLATFORM", "wayland;xcb", true)
+hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", true)
+hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto", true)
+hl.env("SDL_VIDEODRIVER", "wayland,x11", true)
 -- Programs that open a terminal (DMS, desktop files with Terminal=true).
-hl.env("TERMINAL", "ghostty")
+hl.env("TERMINAL", "ghostty", true)
+-- The session type, which pam_systemd gives Hyprland but not the user
+-- manager. Chrome picks Wayland over XWayland by it.
+hl.env("XDG_SESSION_TYPE", "wayland", true)
 
 -- Gaps, border, rounding and resize_on_border match what DMS writes to
 -- ~/.config/hypr/dms/layout.lua from its own settings (its corner

@@ -3,7 +3,7 @@
 pkgname=osmium-apps
 pkgver=0
 pkgrel=1
-pkgdesc='Osmium applications: terminal, browser, files, viewers, office, utilities, terminal tools, printing, Flatpak, firmware updates'
+pkgdesc='Osmium applications: terminal, browsers, files, viewers, office, utilities, terminal tools, printing, Flatpak, firmware updates'
 arch=(any)
 license=('LicenseRef-Osmium')
 options=(!debug)
@@ -11,6 +11,9 @@ depends=(
   osmium-desktop
 
   ghostty firefox
+  # From Chaotic-AUR, which every Osmium install lists (see the installer's
+  # plan.PacmanConf).
+  google-chrome
   # Files: Nautilus with network, phone and camera mounts, and thumbnails
   # (images through glycin, which loupe brings; video through
   # ffmpegthumbnailer; PDFs through papers).
