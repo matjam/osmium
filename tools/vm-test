@@ -4,7 +4,9 @@
 #
 #   tools/vm-test [--no-tpm | --secureboot | --secureboot-later | --desktop] [--prompt-user] [--skip-build]
 #
-# 1. Builds the ISO (unless --skip-build and one exists in out/).
+# 1. Builds the ISO (unless --skip-build and one exists in out/), and
+#    boots it as a person would: the splash must show until the installer
+#    starts inside kmscon (screendumps in work/vm/<mode>/iso-shots/).
 # 2. Boots it with the answers file passed as the system credential
 #    "osmium.answers"; the ISO's osmium-autoinstall.service installs to the
 #    virtual disk and powers off. Results come back through a 9p share.
@@ -193,6 +195,34 @@ else
 fi
 real_name="Osmium Test"
 
+# ---- Phase 1a: the ISO's own boot, as a person sees it ----
+# No answers file: the boot entry's splash, then the installer in kmscon
+# on tty1. tools/vm-serial.py takes two screendumps a second until the
+# installer is up (in $vm/iso-shots/), logs in as root on the serial
+# console and checks the command line and the hand-over from Plymouth.
+live_iso() {
+    (( tpm )) && start_swtpm
+    log "Phase 1a: booting the ISO to the installer (cap ${live_timeout}s, serial log $vm/live-serial.log)"
+    rm -rf "$vm/iso-shots" "$vm/serial.sock" "$vm/qmp.sock"
+    mkdir -p "$vm/iso-shots"
+    local lbase
+    mapfile -t lbase < <(qemu_base)
+    timeout "$live_timeout" qemu-system-x86_64 "${lbase[@]}" -cdrom "$iso" -boot order=d \
+        -qmp unix:"$vm/qmp.sock",server=on,wait=off -serial unix:"$vm/serial.sock",server=on,wait=off &
+    local qemu_pid=$! checks
+    pids+=($qemu_pid)
+    set +e
+    timeout "$live_timeout" python3 "$repo/tools/vm-serial.py" --socket "$vm/serial.sock" \
+        --log "$vm/live-serial.log" --live-iso "$vm/qmp.sock" --shots "$vm/iso-shots"
+    checks=$?
+    set -e
+    (( checks == 0 )) || kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+    (( checks == 0 )) || die "the ISO's boot failed its checks; see $vm/live-serial.log and $vm/iso-shots"
+}
+live_timeout="${OSMIUM_LIVE_TIMEOUT:-300}"
+(( reuse )) || live_iso
+
 # ---- Phase 1: unattended install from the ISO ----
 phase1() {
 if [[ ${OSMIUM_TEST_INSTALLER:-0} == 1 ]]; then
@@ -267,6 +297,9 @@ else
         die "the installer did not make the greeter remember the account; see $vm/share/install.log"
 fi
 [[ -s $vm/share/live-journal.txt ]] || die "no live journal in the results"
+grep -q 'Command line:.* quiet splash .*plymouth.ignore-serial-consoles' "$vm/share/live-journal.txt" ||
+    die "the install did not boot the ISO's quiet splash entry; see $vm/share/live-journal.txt"
+log "[PASS] the install booted the ISO's quiet splash entry"
 grep -q 'No home areas' "$vm/share/live-homes.txt" || die "the live system still lists a home: $(cat "$vm/share/live-homes.txt")"
 log "[PASS] the live system forgot the account"
 no_password_in "the install log, live journal and 9p results" -r "$vm/share"

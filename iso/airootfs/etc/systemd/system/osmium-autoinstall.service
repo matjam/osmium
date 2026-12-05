@@ -6,6 +6,9 @@ ConditionCredential=osmium.answers
 Wants=network-online.target
 After=network-online.target pacman-init.service systemd-timesyncd.service
 Requires=pacman-init.service
+# Like the interactive installer, after Plymouth has quit: while it runs it
+# holds the console, and this unit's output would not reach the serial log.
+After=plymouth-quit-wait.service
 
 [Service]
 Type=oneshot

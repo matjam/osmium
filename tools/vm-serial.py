@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Drive the installed Osmium system over its serial console.
 
-Used by tools/vm-test after the install. Connects to QEMU's serial unix
+Used by tools/vm-test after the install (and, with --live-iso, to check
+the ISO's own boot before it). Connects to QEMU's serial unix
 socket, waits for the login prompt (failing if any password or passphrase
 prompt shows up first), logs in as the homed user (created by the
 installer, or with --prompt-user at first boot), checks the home is a
@@ -1234,12 +1235,130 @@ def hold(s, q, shots, tour):
         os.replace(outf + ".new", outf)
 
 
+def screen_kind(png):
+    """Classify an ISO boot screendump: "black", "splash" (only the cyan
+    Osmium wordmark on black), "text" (grey console text and nothing
+    else) or "other" (firmware logo, boot menu, the installer)."""
+    from PIL import Image
+    with Image.open(png) as im:
+        colours = im.convert("RGB").getcolors(maxcolors=1 << 24)
+    cyan = grey = other = 0
+    for n, (r, g, b) in colours:
+        if max(r, g, b) < 24:
+            continue
+        if b == max(r, g, b) and r <= 0.45 * b and g >= 0.7 * b:
+            cyan += n
+        elif max(r, g, b) - min(r, g, b) < 24:
+            grey += n
+        else:
+            other += n
+    if cyan > 2000 and grey + other < cyan // 50:
+        return "splash"
+    # A blinking cursor alone is a few hundred pixels. Console text has
+    # a colour or two; kmscon's glyphs are antialiased.
+    if grey > 500 and cyan + other < grey // 20 and len(colours) <= 16:
+        return "text"
+    return "black" if cyan + grey + other < 500 else "other"
+
+
+def live_iso(args):
+    """The ISO's own boot (no answers): Plymouth's splash from the boot
+    entry to the installer, which must run inside kmscon. Screendumps go
+    to args.shots twice a second until the installer is up; the checks run
+    as root on the serial console (root has no password on the ISO), once
+    the installer is on screen, so the two logins do not overlap."""
+    import threading
+    from qmp import QMP
+
+    s = Serial(args.socket, args.log)
+    q = QMP(args.qmp)
+    stop = threading.Event()
+    installer = threading.Event()
+    kinds = []
+
+    def dump():
+        start = time.monotonic()
+        while not stop.is_set():
+            path = f"{args.shots}/t{time.monotonic() - start:05.1f}.png"
+            try:
+                q.screendump(path)
+            except (OSError, RuntimeError):
+                stop.wait(0.5)
+                continue
+            kind = screen_kind(path)
+            if kind == "other" and any(k == "splash" for _, k in kinds):
+                installer.set()
+            kinds.append((os.path.basename(path), kind))
+            stop.wait(0.5)
+
+    t = threading.Thread(target=dump, daemon=True)
+    t.start()
+    ok = True
+    try:
+        installer.wait(180)
+        s.line("")
+        s.expect([r"login:"], 60)
+        s.line("root")
+        try:
+            s.expect([r"[Pp]assword:"], 5)
+            s.line("")
+        except TimeoutError:
+            pass
+        shell_after_login(s, 120)
+    except Exception as e:  # noqa: BLE001
+        stop.set()
+        return check("root login on the live system's serial console", False, str(e))
+
+    rc, out = s.run("cat /proc/cmdline")
+    words = out.split()
+    ok &= check("the live kernel command line has quiet, splash and plymouth.ignore-serial-consoles",
+                all(w in words for w in ("quiet", "splash", "plymouth.ignore-serial-consoles")), out)
+    rc, out = s.run("for i in $(seq 120); do test -e /run/osmium/kmscon-session && break; sleep 1; done; "
+                    "cat /proc/$(pgrep -xo osmium-install)/environ | tr '\\0' '\\n' | grep OSMIUM_CONSOLE; "
+                    "cat /run/osmium/kmscon.log 2>/dev/null")
+    ok &= check("the installer runs inside kmscon (no fallback to the Linux console)",
+                "OSMIUM_CONSOLE=kmscon" in out and "osmium-console:" not in out, out)
+    rc, out = s.run("plymouth-set-default-theme; systemctl show -P ExecStart plymouth-quit.service; "
+                    "pgrep -x plymouthd || echo NOPLYMOUTH")
+    ok &= check("Plymouth (theme osmium) quit, keeping the splash for kmscon",
+                out.split()[:1] == ["osmium"] and "--retain-splash" in out and "NOPLYMOUTH" in out, out)
+    # For reading the screendumps: when (seconds since boot) Plymouth
+    # quit, root logged in on tty1 and kmscon's session started.
+    rc, out = s.run("journalctl -b -o short-monotonic --no-pager | "
+                    "grep -E 'Finished Terminate Plymouth|ROOT LOGIN ON tty1'; awk -v m=$(stat -c %.9Y /run/osmium/kmscon-session) "
+                    "-v n=$(date +%s.%N) -v u=$(cut -d' ' -f1 /proc/uptime) "
+                    "'BEGIN { printf \"[%12.6f] kmscon session started\\n\", u - (n - m) }'")
+    print(out.strip())
+    time.sleep(3)
+    stop.set()
+    t.join()
+    final = f"{args.shots}/installer.png"
+    q.screendump(final)
+
+    print("screens:", " ".join(f"{n}={k}" for n, k in kinds))
+    ok &= check("the boot showed the Osmium splash", any(k == "splash" for _, k in kinds), str(kinds))
+    first = next((i for i, (_, k) in enumerate(kinds) if k == "splash"), len(kinds))
+    texts = [n for n, k in kinds[first:] if k == "text"]
+    ok &= check("no text console on screen after the splash appeared", not texts, " ".join(texts))
+    ok &= check("the installer is on screen at the end", screen_kind(final) == "other", screen_kind(final))
+    print(f"screendumps: {args.shots}")
+
+    s.line("systemctl poweroff")
+    try:
+        s.expect([r"reboot: Power down"], 120)
+    except (TimeoutError, EOFError):
+        pass
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--socket", required=True)
     ap.add_argument("--log", required=True)
-    ap.add_argument("--user", required=True)
-    ap.add_argument("--password", required=True)
+    ap.add_argument("--live-iso", metavar="QMP_SOCKET", dest="qmp",
+                    help="this is the ISO booting to the installer: check the splash and the hand-over to kmscon")
+    ap.add_argument("--user")
+    ap.add_argument("--password")
     ap.add_argument("--encrypted", action="store_true")
     ap.add_argument("--recovery-key-file", help="check this recovery key opens root")
     ap.add_argument("--boot-timeout", type=int, default=600)
@@ -1251,7 +1370,7 @@ def main():
                     help="finish by running osmium-secureboot-enroll (firmware in Setup Mode)")
     ap.add_argument("--secureboot", action="store_true",
                     help="expect Secure Boot on with our keys, and the TPM2 slot resealed to PCR 7")
-    ap.add_argument("--key", required=True, help="fingerprint of the Osmium packaging key")
+    ap.add_argument("--key", help="fingerprint of the Osmium packaging key")
     ap.add_argument("--real-name", help="expect this real name in the user record")
     ap.add_argument("--new-password",
                     help="on the first boot, change the password to this with homectl passwd, log in with it, change it back")
@@ -1261,10 +1380,14 @@ def main():
                     help="this boot is snapshot N: check that instead of the full set")
     ap.add_argument("--desktop", metavar="QMP_SOCKET",
                     help="log in through the graphical greeter (keys over QMP) and check the desktop")
-    ap.add_argument("--shots", help="directory for the desktop screendumps")
+    ap.add_argument("--shots", help="directory for the screendumps")
     ap.add_argument("--greeter-remembered", action="store_true",
                     help="someone logged in through the greeter before: it asks only for the password")
     args = ap.parse_args()
+    if args.qmp:
+        return 0 if live_iso(args) else 1
+    if not (args.user and args.password and args.key):
+        ap.error("--user, --password and --key are required")
 
     s = Serial(args.socket, args.log)
     ok = True
